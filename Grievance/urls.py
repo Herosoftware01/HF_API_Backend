@@ -10,5 +10,6 @@ urlpatterns = [
     path("subcategory/", views.SubCategory_API),
     path("subcategory/<int:pk>/", views.SubCategory_Detail_API),
 
-
+    path("details/", views.grievance_api),
+    path("details/<str:grievance_id>/", views.grievance_api),
 ]

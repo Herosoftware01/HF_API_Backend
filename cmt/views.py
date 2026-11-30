@@ -1,0 +1,210 @@
+
+import json
+
+from django.http import JsonResponse
+from django.views.decorators.http import require_http_methods
+from django.db import transaction
+from django.shortcuts import get_object_or_404
+
+from .models import Rework, Rework_Defect
+
+
+@require_http_methods(["GET", "POST", "PUT", "DELETE"])
+def rework_api(request, pk=None):
+
+    # GET - Read + Filters
+    if request.method == "GET":
+
+        queryset = Rework.objects.prefetch_related("defects").all()
+
+        # Filters
+        jobno = request.GET.get("jobno")
+        colour = request.GET.get("colour")
+        date = request.GET.get("date")
+        from_date = request.GET.get("from_date")
+        to_date = request.GET.get("to_date")
+        finalchecker = request.GET.get("finalchecker")
+        product = request.GET.get("product")
+        size = request.GET.get("size")
+        plansl = request.GET.get("plansl")
+        plyno = request.GET.get("plyno")
+        rationo = request.GET.get("rationo")
+
+        if jobno:
+            queryset = queryset.filter(jobno__icontains=jobno)
+
+        if colour:
+            queryset = queryset.filter(colour__icontains=colour)
+
+        if date:
+            queryset = queryset.filter(date=date)
+
+        if from_date:
+            queryset = queryset.filter(date__gte=from_date)
+
+        if to_date:
+            queryset = queryset.filter(date__lte=to_date)
+
+        if finalchecker:
+            queryset = queryset.filter(finalchecker__icontains=finalchecker)
+
+        if product:
+            queryset = queryset.filter(product__icontains=product)
+
+        if size:
+            queryset = queryset.filter(size__icontains=size)
+
+        if plansl:
+            queryset = queryset.filter(plansl__icontains=plansl)
+
+        if plyno:
+            queryset = queryset.filter(plyno__icontains=plyno)
+
+        if rationo:
+            queryset = queryset.filter(rationo__icontains=rationo)
+
+        # Single record
+        if pk:
+            queryset = queryset.filter(id=pk)
+
+            if not queryset.exists():
+                return JsonResponse({
+                    "status": "error",
+                    "message": "Rework record not found"
+                }, status=404)
+
+        records = queryset.order_by("-id")
+
+        data = [{
+            "id": r.id,
+            "colour": r.colour,
+            "date": r.date,
+            "finalchecker": r.finalchecker,
+            "jobno": r.jobno,
+            "plansl": r.plansl,
+            "plyno": r.plyno,
+            "product": r.product,
+            "rationo": r.rationo,
+            "size": r.size,
+            "defects": [
+                {
+                    "id": d.id,
+                    "codeno": d.codeno,
+                    "classification": d.classification
+                }
+                for d in r.defects.all()
+            ]
+        } for r in records]
+
+        return JsonResponse({
+            "status": "success",
+            "count": len(data),
+            "data": data[0] if pk else data
+        })
+
+    # POST - Create
+    if request.method == "POST":
+        try:
+            data = json.loads(request.body)
+
+            with transaction.atomic():
+
+                # Duplicate check
+                duplicate = Rework.objects.filter(
+                    jobno=data.get("jobno"),
+                    colour=data.get("colour"),
+                    plansl=data.get("plansl"),
+                    plyno=data.get("plyno"),
+                    rationo=data.get("rationo")
+                ).exists()
+
+                if duplicate:
+                    return JsonResponse({
+                        "status": "error",
+                        "message": "This rework record already exists."
+                    }, status=400)
+
+                record = Rework.objects.create(
+                    colour=data.get("colour"),
+                    date=data.get("date"),
+                    finalchecker=data.get("finalchecker"),
+                    jobno=data.get("jobno"),
+                    plansl=data.get("plansl"),
+                    plyno=data.get("plyno"),
+                    product=data.get("product"),
+                    rationo=data.get("rationo"),
+                    size=data.get("size")
+                )
+
+                for d in data.get("defects", []):
+                    Rework_Defect.objects.create(
+                        checking=record,
+                        codeno=d.get("codeno"),
+                        classification=d.get("classification")
+                    )
+
+            return JsonResponse({
+                "status": "success",
+                "message": "Rework created successfully",
+                "id": record.id
+            }, status=201)
+
+        except (ValueError, TypeError) as e:
+            return JsonResponse({
+                "status": "error",
+                "message": str(e)
+            }, status=400)
+
+    # PUT - Update
+    if request.method == "PUT":
+        try:
+            data = json.loads(request.body)
+
+            with transaction.atomic():
+
+                record = get_object_or_404(Rework, id=pk)
+
+                fields = [
+                    "colour", "date", "finalchecker", "jobno",
+                    "plansl", "plyno", "product", "rationo", "size"
+                ]
+
+                for field in fields:
+                    if field in data:
+                        setattr(record, field, data[field])
+
+                record.save()
+
+                if "defects" in data:
+                    record.defects.all().delete()
+
+                    for d in data["defects"]:
+                        Rework_Defect.objects.create(
+                            checking=record,
+                            codeno=d.get("codeno"),
+                            classification=d.get("classification")
+                        )
+
+            return JsonResponse({
+                "status": "success",
+                "message": "Rework updated successfully"
+            })
+
+        except (ValueError, TypeError) as e:
+            return JsonResponse({
+                "status": "error",
+                "message": str(e)
+            }, status=400)
+
+    # DELETE
+    if request.method == "DELETE":
+        with transaction.atomic():
+            record = get_object_or_404(Rework, id=pk)
+
+            record.defects.all().delete()
+            record.delete()
+
+        return JsonResponse({
+            "status": "success",
+            "message": "Rework deleted successfully"
+        })

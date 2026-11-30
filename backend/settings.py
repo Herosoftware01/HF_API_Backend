@@ -114,6 +114,7 @@ INSTALLED_APPS = [
     'weighing',
     'cutting_module',
     'Grievance',
+    'cmt'
 
 ]
 
@@ -349,6 +350,12 @@ ROLL_CHECKING_IMAGES_ROOT = r'\\10.1.21.11\d\Roll_Checking_Images'
 
 DEFECT_IMAGES_URL = '/defect_images/'
 DEFECT_IMAGES_ROOT = r'\\10.1.21.11\d\Defect_Images'
+
+GRIEVANCE_VOICE_URL = '/grievance_voice_notes/'
+GRIEVANCE_VOICE_ROOT = r'\\10.1.21.11\d\Grievance\Grievance_VoiceNotes'
+
+GRIEVANCE_ATTACHMENT_URL = '/grievance_attachments/'
+GRIEVANCE_ATTACHMENT_ROOT = r'\\10.1.21.11\d\Grievance\Grievance_Attachments'
 
 PDF_STORAGE_PATH = r"\\adminserver\File Sharing\AAAA Hero\Syncfusion Pdf Reports"
 
