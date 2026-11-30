@@ -7,12 +7,11 @@ class CategoryMasterAdmin(admin.ModelAdmin):
     list_display = (
         'category_id',
         'category_name',
-        'role',
         'active',
     )
 
-    list_filter = ('active', 'role')
-    search_fields = ('category_name', 'role')
+    list_filter = ('active',)
+    search_fields = ('category_name',)
     list_editable = ('active',)
 
 
@@ -22,10 +21,11 @@ class SubCategoryMasterAdmin(admin.ModelAdmin):
         'subcategory_id',
         'subcategory_name',
         'category',
+        'role',
         'active',
     )
 
-    list_filter = ('active', 'category')
-    search_fields = ('subcategory_name', 'category__category_name')
+    list_filter = ('active', 'category', 'role')
+    search_fields = ('subcategory_name', 'category__category_name', 'role')
     list_editable = ('active',)
     autocomplete_fields = ('category',)

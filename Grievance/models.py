@@ -1,9 +1,20 @@
 from django.db import models
+from django.core.files.storage import FileSystemStorage
+from django.conf import settings
+
+voice_storage = FileSystemStorage(
+    location=settings.GRIEVANCE_VOICE_ROOT,
+    base_url=settings.GRIEVANCE_VOICE_URL
+)
+
+attachment_storage = FileSystemStorage(
+    location=settings.GRIEVANCE_ATTACHMENT_ROOT,
+    base_url=settings.GRIEVANCE_ATTACHMENT_URL
+)
 
 class CategoryMaster(models.Model):
     category_id = models.AutoField(primary_key=True)
     category_name = models.CharField(max_length=100)
-    role = models.CharField(max_length=30)
     active = models.BooleanField(default=True)
 
     def __str__(self):
@@ -13,6 +24,7 @@ class SubCategoryMaster(models.Model):
     subcategory_id = models.AutoField(primary_key=True)
     category = models.ForeignKey(CategoryMaster, on_delete=models.PROTECT, related_name="subcategories")
     subcategory_name = models.CharField(max_length=100)
+    role = models.CharField(max_length=30)
     active = models.BooleanField(default=True)
 
     def __str__(self):
@@ -24,8 +36,8 @@ class Details(models.Model):
     subcategory = models.ForeignKey(SubCategoryMaster, on_delete=models.PROTECT, related_name="grievances")
     role = models.CharField(max_length=30)
     description = models.TextField()
-    voice_note = models.FileField(upload_to='grievance_voice_notes/', null=True, blank=True)
-    Attachment = models.FileField(upload_to='grievance_attachments/', null=True, blank=True)
+    voice_note = models.FileField(storage= voice_storage, null=True, blank=True)
+    Attachment = models.FileField(storage= attachment_storage, null=True, blank=True)
     anonymous = models.BooleanField(default=False)
     emp_code = models.IntegerField(null=True, blank=True)
     status = models.CharField(max_length=30, default='Requested')
