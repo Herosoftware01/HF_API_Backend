@@ -3,7 +3,7 @@ from django.http import JsonResponse
 from django.db.models import F
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
-from .models import CategoryMaster, SubCategoryMaster, Details, Transfer, Investigation, Solution
+from .models import CategoryMaster, SubCategoryMaster, Details, Transfer, Investigation, Solution, Hrworkdetails
 
 
 @require_http_methods(["GET", "POST"])
@@ -193,3 +193,15 @@ def grievance_api(request, grievance_id=None):
 
         except Details.DoesNotExist:
             return JsonResponse({"status": False, "message": "Grievance not found"}, status=404)
+
+def EmpStaff_Api(request):
+
+    if request.method == "GET":
+        code = request.GET.get("code")
+        queryset = Hrworkdetails.objects.using("default").all()
+
+        if code:
+            queryset = queryset.filter(code=code)
+
+        data = list(queryset.values())
+        return JsonResponse(data, safe=False)

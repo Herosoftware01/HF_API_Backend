@@ -5,6 +5,7 @@ from django.http import JsonResponse
 from django.views.decorators.http import require_http_methods
 from django.db import transaction
 from django.shortcuts import get_object_or_404
+from datetime import datetime
 
 from .models import Rework, Rework_Defect
 
@@ -26,9 +27,7 @@ def rework_api(request, pk=None):
         finalchecker = request.GET.get("finalchecker")
         product = request.GET.get("product")
         size = request.GET.get("size")
-        plansl = request.GET.get("plansl")
-        plyno = request.GET.get("plyno")
-        rationo = request.GET.get("rationo")
+        unit = request.GET.get("unit")
 
         if jobno:
             queryset = queryset.filter(jobno__icontains=jobno)
@@ -37,13 +36,15 @@ def rework_api(request, pk=None):
             queryset = queryset.filter(colour__icontains=colour)
 
         if date:
-            queryset = queryset.filter(date=date)
+            queryset = queryset.filter(date__date=date)
+        elif not from_date and not to_date:
+            queryset = queryset.filter(date__date=datetime.today().date())
 
         if from_date:
-            queryset = queryset.filter(date__gte=from_date)
+            queryset = queryset.filter(date__date__gte=from_date)
 
         if to_date:
-            queryset = queryset.filter(date__lte=to_date)
+            queryset = queryset.filter(date__date__lte=to_date)
 
         if finalchecker:
             queryset = queryset.filter(finalchecker__icontains=finalchecker)
@@ -54,14 +55,9 @@ def rework_api(request, pk=None):
         if size:
             queryset = queryset.filter(size__icontains=size)
 
-        if plansl:
-            queryset = queryset.filter(plansl__icontains=plansl)
+        if unit:
+            queryset = queryset.filter(unit__icontains=unit)
 
-        if plyno:
-            queryset = queryset.filter(plyno__icontains=plyno)
-
-        if rationo:
-            queryset = queryset.filter(rationo__icontains=rationo)
 
         # Single record
         if pk:
@@ -81,16 +77,16 @@ def rework_api(request, pk=None):
             "date": r.date,
             "finalchecker": r.finalchecker,
             "jobno": r.jobno,
-            "plansl": r.plansl,
-            "plyno": r.plyno,
+            "unit": r.unit,
+            "totalpcs": r.totalpcs,
             "product": r.product,
-            "rationo": r.rationo,
             "size": r.size,
             "defects": [
                 {
                     "id": d.id,
                     "codeno": d.codeno,
-                    "classification": d.classification
+                    "defectserial": d.defectserial,
+                    "nospcs": d.nospcs
                 }
                 for d in r.defects.all()
             ]
@@ -109,30 +105,30 @@ def rework_api(request, pk=None):
 
             with transaction.atomic():
 
+                record_date = datetime.fromisoformat(data.get("date"))
                 # Duplicate check
                 duplicate = Rework.objects.filter(
                     jobno=data.get("jobno"),
                     colour=data.get("colour"),
-                    plansl=data.get("plansl"),
-                    plyno=data.get("plyno"),
-                    rationo=data.get("rationo")
+                    product=data.get("product"),
+                    size=data.get("size"),
+                    date__date=record_date.date()
                 ).exists()
 
                 if duplicate:
                     return JsonResponse({
                         "status": "error",
-                        "message": "This rework record already exists."
+                        "message": "This rework record already exists for today."
                     }, status=400)
 
                 record = Rework.objects.create(
                     colour=data.get("colour"),
-                    date=data.get("date"),
+                    date=record_date,
                     finalchecker=data.get("finalchecker"),
                     jobno=data.get("jobno"),
-                    plansl=data.get("plansl"),
-                    plyno=data.get("plyno"),
+                    totalpcs=data.get("totalpcs"),
+                    unit=data.get("unit"),
                     product=data.get("product"),
-                    rationo=data.get("rationo"),
                     size=data.get("size")
                 )
 
@@ -140,7 +136,8 @@ def rework_api(request, pk=None):
                     Rework_Defect.objects.create(
                         checking=record,
                         codeno=d.get("codeno"),
-                        classification=d.get("classification")
+                        defectserial=d.get("defectserial"),
+                        nospcs=d.get("nospcs")
                     )
 
             return JsonResponse({
@@ -166,7 +163,7 @@ def rework_api(request, pk=None):
 
                 fields = [
                     "colour", "date", "finalchecker", "jobno",
-                    "plansl", "plyno", "product", "rationo", "size"
+                    "unit", "totalpcs", "product", "size"
                 ]
 
                 for field in fields:
@@ -182,7 +179,8 @@ def rework_api(request, pk=None):
                         Rework_Defect.objects.create(
                             checking=record,
                             codeno=d.get("codeno"),
-                            classification=d.get("classification")
+                            defectserial=d.get("defectserial"),
+                            nospcs=d.get("nospcs")
                         )
 
             return JsonResponse({
