@@ -365,6 +365,18 @@ class Elastic_cutting_qty_details(models.Model):
     bdl_qty = models.CharField(max_length=50, blank=True, null=True)
     delivery = models.BooleanField(default=False)
     delivery_id = models.IntegerField(blank=True, null=True)
+    elastic_scan = models.BooleanField(default=False)
+    scan_date = models.DateTimeField(blank=True, null=True)
+
+
+class elastic_stock(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50)
+    color = models.CharField(max_length=100)
+    size = models.CharField(max_length=50)
+    stock_qty = models.IntegerField()
+    unit_name = models.CharField(max_length=100)
 
 
 class ViewOrdersummaryUnit(models.Model):
@@ -400,6 +412,7 @@ class ElasticDelivery(models.Model):
     colour = models.CharField(max_length=50)
     unit = models.CharField(max_length=100)
     delivery_date = models.DateTimeField(auto_now_add=True)
+    process = models.CharField(max_length=100)
 
 class ElasticDeliveryDetails(models.Model):
     id = models.AutoField(primary_key=True)
@@ -514,6 +527,16 @@ class Rope_cutting_data_details(models.Model):
     rope_cutting_data_id = models.ForeignKey(Rope_cutting_data, on_delete=models.CASCADE, related_name='details')
     bundle_qty = models.IntegerField()
     s_no = models.IntegerField()
+
+class elastic_cut_sticker(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50, blank=True, null=True)
+    color = models.CharField(max_length=100, blank=True, null=True)
+    size = models.CharField(max_length=50, blank=True, null=True)
+    dc_id = models.CharField(max_length=50, blank=True, null=True)
+    pcs = models.IntegerField(blank=True, null=True)
+    print_status = models.BooleanField(default=False)
 
     
 

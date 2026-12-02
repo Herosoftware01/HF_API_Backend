@@ -15,6 +15,8 @@ urlpatterns = [
     path('live_scan_data/', views.live_scan_data, name='live_scan_data'),
     path('end-live_scan_data/', views.end_live_scan_data, name='end-live_scan_data'),
     path('assembly_emp/', views.assembly_emp, name='assembly_emp'),
+    path('elastic-assembly-bundles/', views.get_elastic_assembly_bundles, name='elastic_assembly_bundles'),
+    path('verify-elastic-assembly-bundles/', views.verify_elastic_assembly_bundles, name='verify_elastic_assembly_bundles'),
     path('save-assembly/', views.save_assembly, name='save-assembly'),
     path('save-bundles/', UnitInputAPIView.as_view(), name='save-bundles'),
     path('end-save-bundles/', EndUnitInputAPIView.as_view(), name='end-save-bundles'),
@@ -37,6 +39,7 @@ urlpatterns = [
     path("api/bundle/transfer/",views.transfer_bundles,name="transfer_bundles",),
     path('api/bundle/<str:bundid>/', views.get_bundle_detail, name='get_bundle_detail'),
     path('order_details_api/', views.order_details_api, name='order_details_api'),
+    path('portion_process/', views.portion_process, name='portion_process'),
 
     path(
         "users/",

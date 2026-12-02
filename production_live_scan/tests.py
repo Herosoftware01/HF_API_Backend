@@ -5,6 +5,9 @@ from decimal import Decimal
 from types import SimpleNamespace
 from unittest.mock import MagicMock, patch
 
+import requests
+
+from django.db.models import F
 from django.test import RequestFactory, SimpleTestCase, TestCase
 from rest_framework.test import APIRequestFactory, force_authenticate
 
@@ -22,6 +25,8 @@ from .views import (
     get_eligible_assembly_bundle_ids_for_processes,
     get_assembly_dependency_statuses,
     get_bundle_last_process,
+    get_and_preparatory_processes,
+    deduct_elastic_stock_for_bundles,
     GetUnitDataAPIView,
     get_winding_colours,
     get_winding_cutting_sizes,
@@ -30,8 +35,12 @@ from .views import (
     delete_process_dependency,
     elastic_size_details,
     elastic_previous_cutting,
+    get_elastic_assembly_bundles,
     get_elastic_delivery_print,
     save_elastic_delivery,
+    portion_process,
+    verify_elastic_assembly_bundles,
+    SaveAssemblyAPIView,
     SaveAssemblySelectionView,
     save_elastic_cons,
     save_elastic_cutting_entry,
@@ -43,7 +52,197 @@ from .views import (
 )
 
 
+class ElasticAssemblyBundleTests(SimpleTestCase):
+    def test_lists_unscanned_elastic_bundles_with_assembly_display_fields(self):
+        request = APIRequestFactory().get(
+            "/elastic-assembly-bundles/",
+            {"job_no": "ORD-1", "top_bottom": "SHORTS"},
+        )
+        bundles = [{
+            "bdl_id": 41,
+            "bdl_no": "B-41",
+            "bdl_qty": "12",
+            "size": "M",
+            "entry_no__color": "BLACK",
+        }]
+
+        with patch(
+            "production_live_scan.views.Elastic_cutting_qty_details.objects.filter"
+        ) as details_filter:
+            details_filter.return_value.order_by.return_value.values.return_value = bundles
+
+            response = get_elastic_assembly_bundles(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["data"],
+            [{
+                "bundle_id": "41",
+                "bdl_id": 41,
+                "bdl_no": "B-41",
+                "pc": "12",
+                "size": "M",
+                "color": "BLACK",
+                "job_no": "ORD-1",
+                "tb_name": "SHORTS",
+                "source": "elastic",
+            }],
+        )
+        details_filter.assert_called_once_with(
+            entry_no__order_no__iexact="ORD-1",
+            entry_no__topbottom__iexact="SHORTS",
+            elastic_scan=False,
+            delivery=True,
+        )
+
+    def test_verify_marks_only_requested_elastic_bundles_scanned(self):
+        request = APIRequestFactory().post(
+            "/verify-elastic-assembly-bundles/",
+            {
+                "job_no": "ORD-1",
+                "top_bottom": "SHORTS",
+                "unit": 4,
+                "bundle_ids": ["41"],
+            },
+            format="json",
+        )
+        selected_bundle = SimpleNamespace(
+            bdl_id=41,
+            bdl_qty="20",
+            size="M",
+            entry_no=SimpleNamespace(color="BLACK"),
+        )
+        existing_stock = SimpleNamespace(pk=7, stock_qty=100)
+        with (
+            patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+            patch(
+                "production_live_scan.views.Elastic_cutting_qty_details.objects.select_for_update"
+            ) as select_for_update,
+            patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
+            patch("production_live_scan.views.elastic_stock.objects.select_for_update") as stock_lock,
+            patch("production_live_scan.views.elastic_stock.objects.filter") as stock_filter,
+        ):
+            unit_filter.return_value.values_list.return_value.first.return_value = "Unit-4"
+            eligible_details = select_for_update.return_value.filter.return_value
+            eligible_details.select_related.return_value = [selected_bundle]
+            eligible_details.update.return_value = 1
+            stock_lock.return_value.filter.return_value.first.return_value = existing_stock
+
+            response = verify_elastic_assembly_bundles(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["updated"], 1)
+        self.assertTrue(response.data["scan_date"])
+        eligible_details.update.assert_called_once()
+        update_fields = eligible_details.update.call_args.kwargs
+        self.assertTrue(update_fields["elastic_scan"])
+        self.assertIsNotNone(update_fields["scan_date"])
+        stock_lock.return_value.filter.assert_called_once_with(
+            job_no__iexact="ORD-1",
+            topbottom__iexact="SHORTS",
+            size__iexact="M",
+            color__iexact="BLACK",
+            unit_name__iexact="Unit-4",
+        )
+        stock_filter.assert_called_once_with(pk=7)
+        stock_filter.return_value.update.assert_called_once()
+        self.assertEqual(
+            str(stock_filter.return_value.update.call_args.kwargs["stock_qty"]),
+            "F(stock_qty) + Value(20)",
+        )
+
+    def test_elastic_process_is_rejected_by_assembly_save(self):
+        request = SimpleNamespace(
+            data={
+                "emp_code": "EMP-1",
+                "machine_id": 7,
+                "allocate_id": 9,
+                "job_no": "ORD-1",
+                "seq": "Elastic Attach",
+                "top_bottom": "SHORTS",
+                "unit": 4,
+                "line": 2,
+                "bundle_ids": ["123"],
+                "date": "2026-12-01T10:00:00+05:30",
+                "entry_mode": "scan",
+            }
+        )
+        allocation_query = MagicMock()
+        allocation_query.filter.return_value = allocation_query
+        allocation_query.first.return_value = SimpleNamespace(seq="Elastic Attach")
+
+        with (
+            patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
+            patch("production_live_scan.views.Line.objects.filter") as line_filter,
+            patch("production_live_scan.views.emp_allocate.objects.select_related") as allocations,
+            patch("production_live_scan.views.dependency.objects.filter") as process_filter,
+            patch(
+                "production_live_scan.views.get_eligible_assembly_bundle_ids_for_processes"
+            ) as get_eligible_bundles,
+        ):
+            unit_filter.return_value.first.return_value = SimpleNamespace(id=4)
+            line_filter.return_value.first.return_value = SimpleNamespace(id=2)
+            allocations.return_value.filter.return_value = allocation_query
+            process_filter.return_value.values_list.return_value = ["Elastic"]
+
+            response = SaveAssemblyAPIView().post(request)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(response.data["error"], "Elastic bundles cannot be saved to Assembly.")
+        get_eligible_bundles.assert_not_called()
+
+
 class AssemblyProcessSequenceTests(SimpleTestCase):
+    @patch(
+        "production_live_scan.views.get_and_preparatory_processes",
+        return_value=["Preparatory dependency"],
+    )
+    @patch("production_live_scan.views.bundle_transfer.objects.filter")
+    @patch("production_live_scan.views.Assembly_data.objects.filter")
+    @patch("production_live_scan.views.dependency.objects.filter")
+    def test_preparatory_and_dependency_is_skipped_for_assembly_eligibility(
+        self,
+        dependency_filter,
+        assembly_filter,
+        transfer_filter,
+        _preparatory_processes,
+    ):
+        process_dependency = SimpleNamespace(
+            verify=True,
+            and_or=True,
+            or_only=False,
+            data_entries=MagicMock(),
+        )
+        process_dependency.data_entries.values_list.return_value = [
+            ("Assembly dependency", True, False),
+            ("Preparatory dependency", True, False),
+        ]
+        process_query = MagicMock()
+        process_query.filter.return_value = process_query
+        process_query.order_by.return_value.first.return_value = process_dependency
+        dependency_filter.return_value = process_query
+
+        completed_query = MagicMock()
+        completed_query.filter.return_value = completed_query
+        completed_query.values_list.return_value = [
+            ("bundle-1", "Assembly dependency")
+        ]
+        assembly_filter.return_value = completed_query
+
+        transferred_query = MagicMock()
+        transferred_query.filter.return_value = transferred_query
+        transferred_query.none.return_value = transferred_query
+        transferred_query.values_list.return_value = []
+        transfer_filter.return_value = transferred_query
+
+        result = get_eligible_assembly_bundle_ids(
+            "J7123A",
+            "Current assembly process",
+            "Pant",
+        )
+
+        self.assertEqual(result, (True, {"bundle-1"}, None))
+
     def test_stock_requires_dependencies_complete_and_current_process_pending(self):
         dependency = {"top shoulder attach"}
 
@@ -232,6 +431,181 @@ class AssemblyProcessSequenceTests(SimpleTestCase):
                 {"process": "Unverified process", "verified": False},
             ],
         )
+
+
+class PreparatoryStockTests(SimpleTestCase):
+    def test_only_and_dependencies_marked_preparatory_are_returned(self):
+        process_dependency = SimpleNamespace(and_or=True)
+        process_dependency.data_entries = MagicMock()
+        process_dependency.data_entries.values_list.return_value = [
+            ("Assembly dependency", True, False),
+            ("Preparatory dependency", True, False),
+            ("OR dependency", False, True),
+        ]
+        process_query = MagicMock()
+        process_query.order_by.return_value.first.return_value = process_dependency
+        preparatory_query = MagicMock()
+        preparatory_query.values_list.return_value = ["Preparatory dependency"]
+
+        with patch(
+            "production_live_scan.views.dependency.objects.filter",
+            side_effect=[process_query, preparatory_query],
+        ):
+            processes = get_and_preparatory_processes(
+                "J7123A",
+                "Current assembly process",
+            )
+
+        self.assertEqual(processes, ["Preparatory dependency"])
+
+    def deduct_stock(self, stock_qty):
+        bundle = SimpleNamespace(
+            bundle_id="bundle-1",
+            pc=20,
+            color="Navy",
+            size="M",
+        )
+        stock = SimpleNamespace(pk=11, stock_qty=stock_qty)
+
+        with (
+            patch(
+                "production_live_scan.views.elastic_stock.objects.select_for_update"
+            ) as stock_rows,
+            patch("production_live_scan.views.elastic_stock.objects.filter") as update_rows,
+        ):
+            stock_rows.return_value.filter.return_value.first.return_value = stock
+            result = deduct_elastic_stock_for_bundles(
+                "J7123A",
+                "Pant",
+                "unit-4",
+                [bundle],
+            )
+
+        return result, update_rows
+
+    def test_deduction_subtracts_bundle_pieces_from_stock(self):
+        result, update_rows = self.deduct_stock(stock_qty=100)
+
+        self.assertEqual(result, (None, None))
+        update_rows.return_value.update.assert_called_once_with(
+            stock_qty=F("stock_qty") - 20
+        )
+
+    def test_insufficient_stock_is_not_deducted(self):
+        result, update_rows = self.deduct_stock(stock_qty=10)
+
+        self.assertIn("Insufficient Elastic stock", result[0])
+        self.assertEqual(result[1], 409)
+        update_rows.assert_not_called()
+
+
+class AssemblySavePreparatoryStockTests(SimpleTestCase):
+    def save_with_stock_result(self, stock_result):
+        request = SimpleNamespace(
+            data={
+                "emp_code": "EMP-1",
+                "machine_id": 7,
+                "allocate_id": 9,
+                "job_no": "J7123A",
+                "seq": "Current assembly process",
+                "top_bottom": "Pant",
+                "unit": 4,
+                "line": 2,
+                "bundle_ids": ["bundle-1"],
+                "date": "2026-12-01T10:00:00+05:30",
+                "entry_mode": "scan",
+            }
+        )
+        bundle = SimpleNamespace(
+            bundle_id="bundle-1",
+            job_no="J7123A",
+            tb_id=1,
+            tb_name="Pant",
+            bdl_no="1",
+            mbud="mbud-1",
+            size="M",
+            size_id=1,
+            color="Navy",
+            pc=20,
+            entry_date=datetime.now(),
+            scan=False,
+            lot="LOT-1",
+        )
+        allocation_query = MagicMock()
+        allocation_query.filter.return_value = allocation_query
+        allocation_query.first.return_value = SimpleNamespace(
+            seq="Current assembly process",
+            machine=SimpleNamespace(Identity="MC-1"),
+        )
+        input_queryset = MagicMock()
+        input_queryset.filter.return_value = input_queryset
+        input_queryset.exclude.return_value = input_queryset
+        input_queryset.__iter__.return_value = iter([bundle])
+
+        with (
+            patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
+            patch("production_live_scan.views.Line.objects.filter") as line_filter,
+            patch("production_live_scan.views.emp_allocate.objects.select_related") as allocations,
+            patch("production_live_scan.views.dependency.objects.filter") as process_filter,
+            patch(
+                "production_live_scan.views.get_and_preparatory_processes",
+                return_value=["Preparatory process"],
+            ),
+            patch(
+                "production_live_scan.views.get_eligible_assembly_bundle_ids_for_processes",
+                return_value=(True, None, None),
+            ),
+            patch(
+                "production_live_scan.views.Elastic_cutting_qty_details.objects.filter"
+            ) as elastic_bundle_filter,
+            patch(
+                "production_live_scan.views.get_already_assembled_bundle_ids",
+                return_value=set(),
+            ),
+            patch(
+                "production_live_scan.views.get_transfer_unit_and_line",
+                return_value=(None, None),
+            ),
+            patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+            patch(
+                "production_live_scan.views.unit_input.objects.select_for_update"
+            ) as input_rows,
+            patch("production_live_scan.views.Assembly_data.objects.bulk_create") as assembly_create,
+            patch(
+                "production_live_scan.views.get_elastic_stock_by_color_size",
+                return_value=("unit-4", {}),
+            ),
+            patch(
+                "production_live_scan.views.deduct_elastic_stock_for_bundles",
+                return_value=stock_result,
+            ) as deduct_stock,
+        ):
+            unit_filter.return_value.first.return_value = SimpleNamespace(id=4)
+            line_filter.return_value.first.return_value = SimpleNamespace(id=2)
+            allocations.return_value.filter.return_value = allocation_query
+            process_filter.return_value.values_list.return_value = ["Assembly"]
+            elastic_bundle_filter.return_value.exists.return_value = False
+            input_rows.return_value.filter.return_value = input_queryset
+
+            response = SaveAssemblyAPIView().post(request)
+
+        return response, deduct_stock, assembly_create
+
+    def test_assembly_save_deducts_prep_stock(self):
+        response, deduct_stock, assembly_create = self.save_with_stock_result((None, None))
+
+        self.assertEqual(response.status_code, 200)
+        deduct_stock.assert_called_once()
+        assembly_create.assert_called_once()
+
+    def test_assembly_save_does_not_save_when_prep_stock_is_insufficient(self):
+        response, deduct_stock, assembly_create = self.save_with_stock_result(
+            ("Insufficient Elastic stock.", 409)
+        )
+
+        self.assertEqual(response.status_code, 409)
+        deduct_stock.assert_called_once()
+        assembly_create.assert_not_called()
 
 
 class SaveWindingEntryTests(SimpleTestCase):
@@ -668,6 +1042,10 @@ class AssemblyTransferFilteringTests(SimpleTestCase):
             patch(
                 "production_live_scan.views.get_assembly_dependency_statuses",
                 return_value=[{"process": "Current process", "verified": True}],
+            ),
+            patch(
+                "production_live_scan.views.get_and_preparatory_processes",
+                return_value=[],
             ),
             patch("production_live_scan.views.get_transfer_unit_and_line", return_value=(11, 22)),
             patch(
@@ -1258,13 +1636,24 @@ class ElasticCuttingEntrySaveTests(SimpleTestCase):
         with (
             patch("production_live_scan.views.Elastic_cutting_qty.objects.create") as header_create,
             patch("production_live_scan.views.Elastic_cutting_qty_details.objects.bulk_create") as details_create,
+            patch("production_live_scan.views.Elastic_cutting_qty_details.objects.filter") as details_filter,
+            patch("production_live_scan.views.elastic_cut_sticker.objects.all") as stickers_all,
+            patch("production_live_scan.views.elastic_cut_sticker.objects.bulk_create") as stickers_create,
+            patch("production_live_scan.views.elastic_cut_sticker.objects.filter") as stickers_filter,
+            patch("production_live_scan.views.requests.post") as print_post,
             patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
         ):
+            details_filter.return_value.order_by.return_value = [
+                    SimpleNamespace(bdl_id=101, size="M", bdl_qty="4", elastic_cutting_qty="4"),
+                    SimpleNamespace(bdl_id=102, size="M", bdl_qty="6", elastic_cutting_qty="6"),
+                ]
             header_create.return_value = ElasticCuttingQtyModel(entry_no=42)
+            print_post.return_value.raise_for_status.return_value = None
             response = save_elastic_cutting_entry(request)
 
         self.assertEqual(response.status_code, 201)
         self.assertEqual(response.data["entry_no"], 42)
+        self.assertEqual(response.data["printed_count"], 2)
         self.assertEqual(header_create.call_args.kwargs["total_cutting_qty"], "10")
         self.assertEqual(header_create.call_args.kwargs["estimate_mtrs"], "0.33")
         saved_details = details_create.call_args.args[0]
@@ -1273,6 +1662,65 @@ class ElasticCuttingEntrySaveTests(SimpleTestCase):
             [(row.bdl_no, row.bdl_qty, row.elastic_cutting_qty) for row in saved_details],
             [("1", "4", "4"), ("2", "6", "6")],
         )
+        stickers_all.return_value.delete.assert_called_once_with()
+        self.assertEqual(
+            [
+                (row.job_no, row.topbottom, row.color, row.size, row.dc_id, row.pcs)
+                for row in stickers_create.call_args.args[0]
+            ],
+            [
+                ("ORD-1", "TOP", "BLACK", "M", "101", 4),
+                ("ORD-1", "TOP", "BLACK", "M", "102", 6),
+            ],
+        )
+        print_post.assert_any_call(
+            "http://10.1.21.154:5000/api/print",
+            json={
+                "job_no": "ORD-1",
+                "tb_name": "TOP",
+                "color": "BLACK",
+                "size": "M",
+                "id": "101",
+                "pcs": "4",
+            },
+            timeout=15,
+        )
+        self.assertEqual(
+            [call.kwargs for call in stickers_filter.call_args_list],
+            [{"dc_id": "101"}, {"dc_id": "102"}],
+        )
+        self.assertTrue(all(
+            call.kwargs == {"print_status": True}
+            for call in stickers_filter.return_value.update.call_args_list
+        ))
+
+    def test_keeps_print_status_false_when_print_api_fails(self):
+        request = APIRequestFactory().post(
+            "/elastic/save/", self.payload, format="json"
+        )
+        with (
+            patch("production_live_scan.views.Elastic_cutting_qty.objects.create") as header_create,
+            patch("production_live_scan.views.Elastic_cutting_qty_details.objects.bulk_create"),
+            patch("production_live_scan.views.Elastic_cutting_qty_details.objects.filter") as details_filter,
+            patch("production_live_scan.views.elastic_cut_sticker.objects.all"),
+            patch("production_live_scan.views.elastic_cut_sticker.objects.bulk_create"),
+            patch("production_live_scan.views.elastic_cut_sticker.objects.filter") as stickers_filter,
+            patch(
+                "production_live_scan.views.requests.post",
+                side_effect=requests.exceptions.ConnectionError("printer offline"),
+            ),
+            patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+        ):
+            details_filter.return_value.order_by.return_value = [
+                SimpleNamespace(bdl_id=104, size="M", bdl_qty="10", elastic_cutting_qty="10"),
+            ]
+            header_create.return_value = ElasticCuttingQtyModel(entry_no=44)
+            response = save_elastic_cutting_entry(request)
+
+        self.assertEqual(response.status_code, 502)
+        self.assertEqual(response.data["entry_no"], 44)
+        self.assertIn("printer offline", response.data["print_error"])
+        stickers_filter.return_value.update.assert_not_called()
 
     def test_rejects_bundle_total_that_differs_from_current_cut_qty(self):
         self.payload["sizes"][0]["bundles"] = [{"bdl_no": 1, "bdl_qty": 9}]
@@ -1342,9 +1790,18 @@ class ElasticCuttingEntrySaveTests(SimpleTestCase):
         with (
             patch("production_live_scan.views.Elastic_cutting_qty.objects.create") as header_create,
             patch("production_live_scan.views.Elastic_cutting_qty_details.objects.bulk_create"),
+            patch("production_live_scan.views.Elastic_cutting_qty_details.objects.filter") as details_filter,
+            patch("production_live_scan.views.elastic_cut_sticker.objects.all"),
+            patch("production_live_scan.views.elastic_cut_sticker.objects.bulk_create"),
+            patch("production_live_scan.views.elastic_cut_sticker.objects.filter"),
+            patch("production_live_scan.views.requests.post") as print_post,
             patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
         ):
+            details_filter.return_value.order_by.return_value = [
+                SimpleNamespace(bdl_id=103, size="M", bdl_qty="10", elastic_cutting_qty="10"),
+            ]
             header_create.return_value = ElasticCuttingQtyModel(entry_no=43)
+            print_post.return_value.raise_for_status.return_value = None
             response = save_elastic_cutting_entry(request)
 
         self.assertEqual(response.status_code, 201)
@@ -1360,6 +1817,7 @@ class ElasticDeliverySaveTests(SimpleTestCase):
                 "topbottom": "TOP",
                 "colour": "BLACK",
                 "unit": "UNIT-1",
+                "process": "Shorts Elastic Ready",
                 "details": [{
                     "size": "M",
                     "unit_ord_qty": 20,
@@ -1389,6 +1847,10 @@ class ElasticDeliverySaveTests(SimpleTestCase):
         self.assertEqual(response.data["delivery_id"], 12)
         self.assertEqual(response.data["detail_ids"], [34])
         self.assertEqual(
+            delivery_model.objects.create.call_args.kwargs["process"],
+            "Shorts Elastic Ready",
+        )
+        self.assertEqual(
             detail_model.objects.create.call_args.kwargs,
             {
                 "delivery_id": delivery_model.objects.create.return_value,
@@ -1412,6 +1874,7 @@ class ElasticDeliverySaveTests(SimpleTestCase):
                 "topbottom": "TOP",
                 "colour": "BLACK",
                 "unit": "UNIT-1",
+                "process": "Shorts Elastic Ready",
                 "details": [{
                     "size": "M",
                     "unit_ord_qty": 20,
@@ -1438,6 +1901,54 @@ class ElasticDeliverySaveTests(SimpleTestCase):
         self.assertEqual(response.status_code, 400)
         delivery_create.assert_not_called()
         detail_create.assert_not_called()
+
+    def test_requires_process(self):
+        request = APIRequestFactory().post(
+            "/api/delivery/save/",
+            {
+                "job_no": "ORD-1",
+                "topbottom": "TOP",
+                "colour": "BLACK",
+                "unit": "UNIT-1",
+                "details": [],
+            },
+            format="json",
+        )
+
+        response = save_elastic_delivery(request)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("Process", response.data["error"])
+
+
+class PortionProcessTests(SimpleTestCase):
+    def test_returns_saved_process_as_selected_dropdown_option(self):
+        request = APIRequestFactory().post(
+            "/portion_process/",
+            {"jobno": "ORD-1", "topbottom": "SHORTS"},
+            format="json",
+        )
+        cursor = MagicMock()
+        cursor.description = [("Trn",), ("Process_des",)]
+        cursor.fetchall.return_value = [("R", "Shorts Elastic Ready")]
+
+        with (
+            patch("production_live_scan.views.connections") as connections,
+            patch("production_live_scan.views.ElasticDelivery.objects.filter") as delivery_filter,
+        ):
+            connections.__getitem__.return_value.cursor.return_value.__enter__.return_value = cursor
+            delivery_filter.return_value.order_by.return_value.values_list.return_value.first.return_value = (
+                "Shorts Rip Ready"
+            )
+
+            response = portion_process(request)
+
+        payload = json.loads(response.content)
+        self.assertEqual(
+            payload["data"],
+            ["Shorts Elastic Ready", "Shorts Rip Ready"],
+        )
+        self.assertEqual(payload["selected_process"], "Shorts Rip Ready")
 
 
 class ElasticDeliveryPrintTests(SimpleTestCase):
