@@ -8,7 +8,7 @@ import uuid
 from django.conf import settings
 from django.http import JsonResponse
 from datetime import date
-from django.db.models import OuterRef, Subquery
+from django.db.models import OuterRef, Subquery, Q
 
 from .models import RollEmployee, RollEmpDetails, RollChecking, RollCheckingDetails, RollCheckingDefect, MasterMistakes, DefectCategory, DefectMaster, RollCheckingImage
 
@@ -30,7 +30,7 @@ def Roll_Employee(request):
 
 
 @csrf_exempt
-@require_http_methods(["GET", "POST"])
+@require_http_methods(["GET", "POST", "DELETE"])
 def Roll_Employee_Details(request):
 
     if request.method == "GET":
@@ -63,31 +63,108 @@ def Roll_Employee_Details(request):
 
         return JsonResponse(data, safe=False)
 
+    if request.method == "DELETE":
+        try:
+            body = json.loads(request.body)
+            sl = body.get("sl")
+
+            if not sl:
+                return JsonResponse({
+                    "error": "sl is required"
+                }, status=400)
+
+            today = date.today()
+
+            obj = RollEmpDetails.objects.using("default").filter(
+                sl=sl,
+                date__date=today
+            ).first()
+
+            if not obj:
+                return JsonResponse({
+                    "message": "Allocation record not found"
+                }, status=404)
+
+            obj.delete(using="default")
+
+            return JsonResponse({
+                "message": "Allocation deleted successfully",
+                "deleted": True,
+                "sl": sl
+            }, status=204)
+
+        except json.JSONDecodeError:
+            return JsonResponse({
+                "error": "Invalid JSON body"
+            }, status=400)
+
     try:
         body = json.loads(request.body)
 
         machine_id = body.get("machine_id")
         c_code = body.get("c_code")
+        h_code = body.get("h_code")
 
         if not machine_id or not c_code:
             return JsonResponse({
                 "error": "machine_id and checker_code are required"
             }, status=400)
 
+        checker_busy = RollCheckingDetails.objects.using("default").filter(
+            Q(empid_checker=c_code) | Q(empid_helper=c_code), submit=0
+        ).exclude(
+            mach_id=machine_id
+        ).exists()
+
+        if checker_busy:
+            return JsonResponse({
+                "error": f"Checker {c_code} is already working on another machine.",
+                "saved": False
+            }, status=400)
+
+        if h_code:
+
+            helper_busy = RollCheckingDetails.objects.using("default").filter(
+                Q(empid_checker=h_code) | Q(empid_helper=h_code), submit=0
+            ).exclude(
+                mach_id=machine_id
+            ).exists()
+
+            if helper_busy:
+                return JsonResponse({
+                    "error": f"Helper {h_code} is already working on another machine.",
+                    "saved": False
+                }, status=400)
+
+        if h_code and c_code == h_code:
+            return JsonResponse({
+                "error": "Checker and helper cannot be the same employee.",
+                "saved": False
+            }, status=400)
+
         today = date.today()
 
-        exists = RollEmpDetails.objects.using("default").filter(
+        obj = RollEmpDetails.objects.using("default").filter(
             machine_id=machine_id,
             c_code=c_code,
             date__date=today
-        ).exists()
+        ).order_by("-date", "-sl").first()
 
-        if exists:
+        if obj:
+            # Update helper only
+            obj.h_code = body.get("h_code") or None
+            obj.h_name = body.get("h_name") or None
+
+            obj.save(using="default", update_fields=["h_code", "h_name"])
+
             return JsonResponse({
-                "message": "Machine and checker already exist today",
-                "saved": False
-            }, status=409)
+                "message": "Helper updated successfully",
+                "saved": True,
+                "updated": True,
+                "sl": obj.sl
+            }, status=201)
 
+        # New checker allocation - create new record
         obj = RollEmpDetails.objects.using("default").create(
             machine_id=machine_id,
             c_code=c_code,
@@ -97,9 +174,11 @@ def Roll_Employee_Details(request):
         )
 
         return JsonResponse({
-            "message": "Saved successfully",
+            "message": "New allocation saved successfully",
             "saved": True,
-        }, status=201)
+            "updated": False,
+            "sl": obj.sl
+        }, status=200)
 
     except json.JSONDecodeError:
         return JsonResponse({
