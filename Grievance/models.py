@@ -72,3 +72,15 @@ class Solution(models.Model):
     attachment = models.FileField(upload_to='solution_attachments/', null=True, blank=True)
     closing_date = models.DateTimeField(null=True, blank=True)
     date = models.DateTimeField(auto_now_add=True)
+
+class Hrworkdetails(models.Model):
+    code = models.CharField(max_length=20, blank=True, null=True)
+    name = models.CharField(max_length=150, blank=True, null=True)
+    dept = models.CharField(max_length=150, blank=True, null=True)
+    category = models.CharField(db_column='Category', max_length=150, blank=True, null=True)
+    shift_contract = models.CharField(db_column='Shift_Contract', max_length=20, blank=True, null=True)
+    photo = models.CharField(max_length=500, primary_key=True)
+
+    class Meta:
+        managed = False
+        db_table = 'hrworkdetails'
