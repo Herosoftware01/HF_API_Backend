@@ -37,7 +37,7 @@ def rework_api(request, pk=None):
 
         if date:
             queryset = queryset.filter(date__date=date)
-        elif not from_date and not to_date:
+        elif not pk and not from_date and not to_date:
             queryset = queryset.filter(date__date=datetime.today().date())
 
         if from_date:
