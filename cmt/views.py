@@ -7,7 +7,7 @@ from django.db import transaction
 from django.shortcuts import get_object_or_404
 from datetime import datetime
 
-from .models import Rework, Rework_Defect
+from .models import Rework, Rework_Defect, ViewUnitCutqtyClr
 
 
 @require_http_methods(["GET", "POST", "PUT", "DELETE"])
@@ -26,7 +26,6 @@ def rework_api(request, pk=None):
         to_date = request.GET.get("to_date")
         finalchecker = request.GET.get("finalchecker")
         product = request.GET.get("product")
-        size = request.GET.get("size")
         unit = request.GET.get("unit")
 
         if jobno:
@@ -51,9 +50,6 @@ def rework_api(request, pk=None):
 
         if product:
             queryset = queryset.filter(product__icontains=product)
-
-        if size:
-            queryset = queryset.filter(size__icontains=size)
 
         if unit:
             queryset = queryset.filter(unit__icontains=unit)
@@ -80,7 +76,6 @@ def rework_api(request, pk=None):
             "unit": r.unit,
             "totalpcs": r.totalpcs,
             "product": r.product,
-            "size": r.size,
             "defects": [
                 {
                     "id": d.id,
@@ -111,7 +106,6 @@ def rework_api(request, pk=None):
                     jobno=data.get("jobno"),
                     colour=data.get("colour"),
                     product=data.get("product"),
-                    size=data.get("size"),
                     date__date=record_date.date()
                 ).exists()
 
@@ -129,7 +123,6 @@ def rework_api(request, pk=None):
                     totalpcs=data.get("totalpcs"),
                     unit=data.get("unit"),
                     product=data.get("product"),
-                    size=data.get("size")
                 )
 
                 for d in data.get("defects", []):
@@ -163,7 +156,7 @@ def rework_api(request, pk=None):
 
                 fields = [
                     "colour", "date", "finalchecker", "jobno",
-                    "unit", "totalpcs", "product", "size"
+                    "unit", "totalpcs", "product"
                 ]
 
                 for field in fields:
@@ -206,3 +199,93 @@ def rework_api(request, pk=None):
             "status": "success",
             "message": "Rework deleted successfully"
         })
+
+
+def rework_list(request):
+    try:
+        jobno = request.GET.get('jobno', '').strip()
+        colour = request.GET.get('colour', '').strip()
+        unit = request.GET.get('unit', '').strip()
+
+        queryset = Rework.objects.prefetch_related('defects').all()
+
+        if jobno:
+            queryset = queryset.filter(jobno__icontains=jobno)
+
+        if colour:
+            queryset = queryset.filter(colour__icontains=colour)
+
+        if unit:
+            queryset = queryset.filter(unit__icontains=unit)
+
+        queryset = queryset.order_by('-id')
+
+        data = []
+
+        for item in queryset:
+            defects = [
+                {
+                    "codeno": defect.codeno,
+                    "defectserial": defect.defectserial,
+                    "nospcs": defect.nospcs,
+                }
+                for defect in item.defects.all()
+            ]
+
+            data.append({
+                "id": item.id,
+                "jobno": item.jobno,
+                "product": item.product,
+                "colour": item.colour,
+                "finalchecker": item.finalchecker,
+                "totalpcs": item.totalpcs,
+                "unit": item.unit,
+                "date": item.date.strftime("%d/%m/%Y %I:%M %p") if item.date else None,
+                "created_at": item.created_at.strftime("%d/%m/%Y %I:%M %p"),
+                "defects": defects,
+            })
+
+        return JsonResponse({
+            "status": "success",
+            "data": data
+        })
+
+    except Exception as e:
+        return JsonResponse({
+            "status": "error",
+            "message": str(e)
+        }, status=500)
+
+def cutting_details(request):
+    try:
+        jobno = request.GET.get('jobno', '').strip()
+        colour = request.GET.get('colour', '').strip()
+        unit = request.GET.get('unit', '').strip()
+        myr = request.GET.get('myr', '').strip()
+
+        queryset = ViewUnitCutqtyClr.objects.using('demo').all()
+
+        if jobno:
+            queryset = queryset.filter(jobno__icontains=jobno)
+
+        if colour:
+            queryset = queryset.filter(colour__icontains=colour)
+
+        if unit:
+            queryset = queryset.filter(unit__icontains=unit)
+
+        if myr:
+            queryset = queryset.filter(myr__icontains=myr)
+
+        data = list(queryset.values('myr', 'jobno', 'unit', 'topbottom', 'colour', 'pc'))
+
+        return JsonResponse({
+            "status": "success",
+            "data": data
+        })
+
+    except Exception as e:
+        return JsonResponse({
+            "status": "error",
+            "message": str(e)
+        }, status=500)
