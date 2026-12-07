@@ -10,4 +10,5 @@ urlpatterns = [
         views.html_to_pdf,
         name="html_to_pdf"
     ),
+    path("json-to-word/", views.json_to_word, name="json_to_word"),
 ]

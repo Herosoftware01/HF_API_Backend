@@ -3,7 +3,7 @@ from contextlib import nullcontext
 from datetime import datetime, timezone as datetime_timezone
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import MagicMock, patch
+from unittest.mock import DEFAULT, MagicMock, patch
 
 import requests
 
@@ -26,11 +26,14 @@ from .views import (
     get_assembly_dependency_statuses,
     get_bundle_last_process,
     get_and_preparatory_processes,
+    get_preparatory_stock_processes,
     deduct_elastic_stock_for_bundles,
     GetUnitDataAPIView,
     get_winding_colours,
     get_winding_cutting_sizes,
     get_rope_cutting_available_rolls,
+    get_rope_assembly_bundles,
+    deduct_rope_stock_for_bundles,
     get_winding_summary_details,
     delete_process_dependency,
     elastic_size_details,
@@ -46,10 +49,254 @@ from .views import (
     save_elastic_cutting_entry,
     save_process_dependency,
     save_rope_cutting_entry,
+    scan_rope_assembly_bundle,
     save_winding_entry,
     split_process_descriptions,
     verify_process_dependency,
 )
+
+
+class RopeAssemblyBundleTests(SimpleTestCase):
+    def test_rope_assembly_deducts_stock_for_exact_lot(self):
+        bundle = SimpleNamespace(
+            bundle_id="bundle-1",
+            pc="5",
+            color="Navy",
+            size="M",
+            lot="8",
+        )
+        stock_row = SimpleNamespace(pk=12, stock_qty=10)
+
+        with (
+            patch(
+                "production_live_scan.views.rope_stock.objects.select_for_update"
+            ) as stock_lock,
+            patch("production_live_scan.views.rope_stock.objects.filter") as stock_update,
+        ):
+            stock_lock.return_value.filter.return_value.first.return_value = stock_row
+            error, error_status = deduct_rope_stock_for_bundles(
+                "JOB-1",
+                "Top",
+                "Unit A",
+                [bundle],
+            )
+
+        self.assertIsNone(error)
+        self.assertIsNone(error_status)
+        stock_lock.return_value.filter.assert_called_once_with(
+            job_no__iexact="JOB-1",
+            topbottom__iexact="Top",
+            color__iexact="Navy",
+            size__iexact="M",
+            lot_no=8,
+            unit_name__iexact="Unit A",
+        )
+        stock_update.assert_called_once_with(pk=12)
+        stock_update.return_value.update.assert_called_once_with(
+            stock_qty=F("stock_qty") - 5
+        )
+
+    def test_rope_assembly_rejects_insufficient_lot_stock(self):
+        bundle = SimpleNamespace(
+            bundle_id="bundle-1",
+            pc="5",
+            color="Navy",
+            size="M",
+            lot="8",
+        )
+        stock_row = SimpleNamespace(pk=12, stock_qty=3)
+
+        with (
+            patch(
+                "production_live_scan.views.rope_stock.objects.select_for_update"
+            ) as stock_lock,
+            patch("production_live_scan.views.rope_stock.objects.filter") as stock_update,
+        ):
+            stock_lock.return_value.filter.return_value.first.return_value = stock_row
+            error, error_status = deduct_rope_stock_for_bundles(
+                "JOB-1",
+                "Top",
+                "Unit A",
+                [bundle],
+            )
+
+        self.assertEqual(error_status, 409)
+        self.assertIn("available 3 pcs", error)
+        stock_update.assert_not_called()
+
+    def test_lists_unscanned_rope_bundles_for_selected_unit_job_and_top_bottom(self):
+        request = APIRequestFactory().get(
+            "/rope-assembly-bundles/",
+            {"job_no": "JOB-1", "top_bottom": "Top", "unit": "4"},
+        )
+        entry = SimpleNamespace(
+            id=42,
+            jobno="JOB-1",
+            topbottom="Top",
+            unitname="Unit A",
+            color="Navy",
+            lotno="7",
+            size="M",
+        )
+        details = [
+            SimpleNamespace(
+                id=61,
+                s_no=1,
+                bundle_qty=6,
+                rope_cutting_data_id=entry,
+            )
+        ]
+
+        with (
+            patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
+            patch(
+                "production_live_scan.views.Rope_cutting_data_details.objects.filter"
+            ) as details_filter,
+        ):
+            unit_filter.return_value.values_list.return_value.first.return_value = "Unit A"
+            details_filter.return_value.select_related.return_value.order_by.return_value = details
+            response = get_rope_assembly_bundles(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(
+            response.data["data"],
+            [{
+                "bundle_id": "61",
+                "bdl_no": "1",
+                "pc": 6,
+                "size": "M",
+                "color": "Navy",
+                "lot": "7",
+                "job_no": "JOB-1",
+                "tb_name": "Top",
+                "source": "rope",
+            }],
+        )
+        details_filter.assert_called_once_with(
+            rope_cutting_data_id__jobno__iexact="JOB-1",
+            rope_cutting_data_id__topbottom__iexact="Top",
+            rope_cutting_data_id__unitname__iexact="Unit A",
+            scan=False,
+        )
+
+    def test_scanning_rope_bundle_marks_detail_and_adds_quantity_to_stock(self):
+        request = APIRequestFactory().post(
+            "/scan-rope-assembly-bundle/",
+            {
+                "bundle_id": "61",
+                "job_no": "JOB-1",
+                "top_bottom": "Top",
+                "unit": "4",
+            },
+            format="json",
+        )
+        detail = MagicMock(
+            id=61,
+            scan=False,
+            bundle_qty=6,
+            rope_cutting_data_id=SimpleNamespace(
+                jobno="JOB-1",
+                topbottom="Top",
+                color="Navy",
+                size="M",
+                lotno="7",
+            ),
+        )
+        stock = MagicMock(pk=12, stock_qty=16)
+        detail_query = MagicMock()
+        detail_query.select_related.return_value.filter.return_value.first.return_value = detail
+        stock_query = MagicMock()
+        stock_query.filter.return_value.first.return_value = stock
+
+        with (
+            patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
+            patch(
+                "production_live_scan.views.Rope_cutting_data_details.objects.select_for_update",
+                return_value=detail_query,
+            ),
+            patch(
+                "production_live_scan.views.rope_stock.objects.select_for_update",
+                return_value=stock_query,
+            ),
+            patch("production_live_scan.views.rope_stock.objects.filter") as stock_update,
+            patch("production_live_scan.views.rope_stock.objects.create") as stock_create,
+            patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+        ):
+            unit_filter.return_value.values_list.return_value.first.return_value = "Unit A"
+            stock_update.return_value.update.return_value = 1
+            response = scan_rope_assembly_bundle(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["stock_qty"], 16)
+        self.assertTrue(detail.scan)
+        detail.save.assert_called_once_with(update_fields=["scan"])
+        stock_update.assert_called_once_with(pk=12)
+        stock_update.return_value.update.assert_called_once_with(
+            stock_qty=F("stock_qty") + 6
+        )
+        stock.refresh_from_db.assert_called_once_with(fields=["stock_qty"])
+        stock_create.assert_not_called()
+
+    def test_scanning_rope_bundle_creates_stock_when_no_matching_row_exists(self):
+        request = APIRequestFactory().post(
+            "/scan-rope-assembly-bundle/",
+            {
+                "bundle_id": "62",
+                "job_no": "JOB-2",
+                "top_bottom": "Bottom",
+                "unit": "4",
+            },
+            format="json",
+        )
+        detail = MagicMock(
+            id=62,
+            scan=False,
+            bundle_qty=4,
+            rope_cutting_data_id=SimpleNamespace(
+                jobno="JOB-2",
+                topbottom="Bottom",
+                color="Black",
+                size="L",
+                lotno="8",
+            ),
+        )
+        detail_query = MagicMock()
+        detail_query.select_related.return_value.filter.return_value.first.return_value = detail
+        stock_query = MagicMock()
+        stock_query.filter.return_value.first.return_value = None
+        created_stock = MagicMock(pk=20, stock_qty=4)
+
+        with (
+            patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
+            patch(
+                "production_live_scan.views.Rope_cutting_data_details.objects.select_for_update",
+                return_value=detail_query,
+            ),
+            patch(
+                "production_live_scan.views.rope_stock.objects.select_for_update",
+                return_value=stock_query,
+            ),
+            patch(
+                "production_live_scan.views.rope_stock.objects.create",
+                return_value=created_stock,
+            ) as stock_create,
+            patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+        ):
+            unit_filter.return_value.values_list.return_value.first.return_value = "Unit A"
+            response = scan_rope_assembly_bundle(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["stock_qty"], 4)
+        stock_create.assert_called_once_with(
+            job_no="JOB-2",
+            topbottom="Bottom",
+            color="Black",
+            size="L",
+            lot_no=8,
+            unit_name="Unit A",
+            stock_qty=4,
+        )
+        detail.save.assert_called_once_with(update_fields=["scan"])
 
 
 class ElasticAssemblyBundleTests(SimpleTestCase):
@@ -235,11 +482,15 @@ class AssemblyProcessSequenceTests(SimpleTestCase):
         transferred_query.values_list.return_value = []
         transfer_filter.return_value = transferred_query
 
-        result = get_eligible_assembly_bundle_ids(
-            "J7123A",
-            "Current assembly process",
-            "Pant",
-        )
+        with patch(
+            "production_live_scan.views.neck_rip_data.objects.filter"
+        ) as rib_filter:
+            rib_filter.return_value.values_list.return_value = []
+            result = get_eligible_assembly_bundle_ids(
+                "J7123A",
+                "Current assembly process",
+                "Pant",
+            )
 
         self.assertEqual(result, (True, {"bundle-1"}, None))
 
@@ -458,6 +709,25 @@ class PreparatoryStockTests(SimpleTestCase):
 
         self.assertEqual(processes, ["Preparatory dependency"])
 
+    def test_rope_part_is_detected_as_a_preparatory_stock_process(self):
+        dependency_query = MagicMock()
+        dependency_query.filter.return_value.values.return_value = [{
+            "process_des": "Rope Prep",
+            "part": "Rope",
+        }]
+
+        with patch(
+            "production_live_scan.views.dependency.objects.filter",
+            return_value=dependency_query,
+        ):
+            result = get_preparatory_stock_processes(
+                "J7123A",
+                "Pant",
+                ["Rope Prep"],
+            )
+
+        self.assertEqual(result, (set(), set(), {"rope prep"}))
+
     def deduct_stock(self, stock_qty):
         bundle = SimpleNamespace(
             bundle_id="bundle-1",
@@ -500,7 +770,8 @@ class PreparatoryStockTests(SimpleTestCase):
 
 
 class AssemblySavePreparatoryStockTests(SimpleTestCase):
-    def save_with_stock_result(self, stock_result):
+    def save_with_stock_result(self, stock_result, stock_part="Elastic"):
+        lot = "2" if stock_part == "Neck Rib" else "8" if stock_part == "Rope" else "LOT-1"
         request = SimpleNamespace(
             data={
                 "emp_code": "EMP-1",
@@ -529,7 +800,7 @@ class AssemblySavePreparatoryStockTests(SimpleTestCase):
             pc=20,
             entry_date=datetime.now(),
             scan=False,
-            lot="LOT-1",
+            lot=lot,
         )
         allocation_query = MagicMock()
         allocation_query.filter.return_value = allocation_query
@@ -541,6 +812,10 @@ class AssemblySavePreparatoryStockTests(SimpleTestCase):
         input_queryset.filter.return_value = input_queryset
         input_queryset.exclude.return_value = input_queryset
         input_queryset.__iter__.return_value = iter([bundle])
+        parts_queryset = MagicMock()
+        parts_queryset.__iter__.return_value = iter(["Assembly"])
+        parts_queryset.first.return_value = 1
+        neck_stock_row = SimpleNamespace(pk=42, stock_qty=100)
 
         with (
             patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
@@ -550,6 +825,16 @@ class AssemblySavePreparatoryStockTests(SimpleTestCase):
             patch(
                 "production_live_scan.views.get_and_preparatory_processes",
                 return_value=["Preparatory process"],
+            ),
+            patch(
+                "production_live_scan.views.get_preparatory_stock_processes",
+                return_value=(
+                    ({"preparatory process"}, set(), set())
+                    if stock_part == "Neck Rib"
+                    else (set(), set(), {"preparatory process"})
+                    if stock_part == "Rope"
+                    else (set(), {"preparatory process"}, set())
+                ),
             ),
             patch(
                 "production_live_scan.views.get_eligible_assembly_bundle_ids_for_processes",
@@ -570,7 +855,16 @@ class AssemblySavePreparatoryStockTests(SimpleTestCase):
             patch(
                 "production_live_scan.views.unit_input.objects.select_for_update"
             ) as input_rows,
+            patch("production_live_scan.views.Assembly_data.objects.filter") as assembly_filter,
             patch("production_live_scan.views.Assembly_data.objects.bulk_create") as assembly_create,
+            patch(
+                "production_live_scan.views.neck_rip_data.objects.select_for_update"
+            ) as neck_rows,
+            patch(
+                "production_live_scan.views.neck_rip_stock.objects.select_for_update"
+            ) as neck_stock_lock,
+            patch("production_live_scan.views.neck_rip_stock.objects.filter") as neck_stock_update,
+            patch("production_live_scan.views.Msizes.objects.filter", return_value=[]),
             patch(
                 "production_live_scan.views.get_elastic_stock_by_color_size",
                 return_value=("unit-4", {}),
@@ -579,32 +873,93 @@ class AssemblySavePreparatoryStockTests(SimpleTestCase):
                 "production_live_scan.views.deduct_elastic_stock_for_bundles",
                 return_value=stock_result,
             ) as deduct_stock,
+            patch.multiple(
+                "production_live_scan.views",
+                get_rope_stock_by_color_size_lot=DEFAULT,
+                deduct_rope_stock_for_bundles=DEFAULT,
+            ) as rope_stock_mocks,
         ):
-            unit_filter.return_value.first.return_value = SimpleNamespace(id=4)
+            unit_filter.return_value.first.return_value = SimpleNamespace(id=4, name="Unit-4")
             line_filter.return_value.first.return_value = SimpleNamespace(id=2)
             allocations.return_value.filter.return_value = allocation_query
-            process_filter.return_value.values_list.return_value = ["Assembly"]
+            process_filter.return_value.values_list.return_value = parts_queryset
             elastic_bundle_filter.return_value.exists.return_value = False
+            rope_stock_mocks["get_rope_stock_by_color_size_lot"].return_value = (
+                "unit-4",
+                {},
+            )
+            deduct_rope_stock = rope_stock_mocks["deduct_rope_stock_for_bundles"]
+            deduct_rope_stock.return_value = stock_result
             input_rows.return_value.filter.return_value = input_queryset
+            assembly_filter.return_value.order_by.return_value.values.return_value = []
+            neck_rows.return_value.filter.return_value.values.return_value = []
+            neck_stock_lock.return_value.filter.return_value.first.return_value = neck_stock_row
 
             response = SaveAssemblyAPIView().post(request)
 
-        return response, deduct_stock, assembly_create
+        return (
+            response,
+            deduct_stock,
+            assembly_create,
+            neck_stock_lock,
+            neck_stock_update,
+            deduct_rope_stock,
+        )
 
     def test_assembly_save_deducts_prep_stock(self):
-        response, deduct_stock, assembly_create = self.save_with_stock_result((None, None))
+        response, deduct_stock, assembly_create, _, _, _ = self.save_with_stock_result(
+            (None, None)
+        )
 
         self.assertEqual(response.status_code, 200)
         deduct_stock.assert_called_once()
         assembly_create.assert_called_once()
 
     def test_assembly_save_does_not_save_when_prep_stock_is_insufficient(self):
-        response, deduct_stock, assembly_create = self.save_with_stock_result(
+        response, deduct_stock, assembly_create, _, _, _ = self.save_with_stock_result(
             ("Insufficient Elastic stock.", 409)
         )
 
         self.assertEqual(response.status_code, 409)
         deduct_stock.assert_called_once()
+        assembly_create.assert_not_called()
+
+    def test_neck_rib_prep_deducts_neck_rib_stock_not_elastic(self):
+        response, deduct_elastic, assembly_create, neck_stock_lock, neck_stock_update, deduct_rope = (
+            self.save_with_stock_result((None, None), stock_part="Neck Rib")
+        )
+
+        self.assertEqual(response.status_code, 200)
+        deduct_elastic.assert_not_called()
+        neck_stock_lock.return_value.filter.assert_called_once_with(
+            job_no__iexact="J7123A",
+            topbottom__iexact="Pant",
+            color__iexact="Navy",
+            size__iexact="M",
+            lot_no=2,
+            unit_name__iexact="Unit-4",
+        )
+        neck_stock_update.return_value.update.assert_called_once()
+        deduct_rope.assert_not_called()
+        assembly_create.assert_called_once()
+
+    def test_rope_prep_deducts_rope_stock_instead_of_elastic(self):
+        response, deduct_elastic, assembly_create, _, _, deduct_rope = (
+            self.save_with_stock_result((None, None), stock_part="Rope")
+        )
+
+        self.assertEqual(response.status_code, 200)
+        deduct_elastic.assert_not_called()
+        deduct_rope.assert_called_once()
+        assembly_create.assert_called_once()
+
+    def test_rope_prep_does_not_save_when_rope_stock_is_insufficient(self):
+        response, _, assembly_create, _, _, deduct_rope = (
+            self.save_with_stock_result(("Insufficient Rope stock.", 409), stock_part="Rope")
+        )
+
+        self.assertEqual(response.status_code, 409)
+        deduct_rope.assert_called_once()
         assembly_create.assert_not_called()
 
 
@@ -682,10 +1037,32 @@ class SaveWindingEntryTests(SimpleTestCase):
         self.assertIn("Stock Kg", json.loads(response.content)["error"])
 
     @patch("production_live_scan.views.folding_data_details.objects.bulk_create")
+    @patch("production_live_scan.views.folding_data_details.objects.filter")
     @patch("production_live_scan.views.folding_data.objects.create")
     @patch("production_live_scan.views.transaction.atomic", return_value=nullcontext())
-    def test_saves_parent_and_winding_details(self, _atomic, create_entry, create_details):
-        create_entry.return_value = FoldingDataModel(id=42)
+    @patch("production_live_scan.views.requests.post")
+    def test_saves_parent_and_winding_details(
+        self, print_post, _atomic, create_entry, detail_filter, create_details
+    ):
+        create_entry.return_value = FoldingDataModel(
+            id=42,
+            unitname="Unit A",
+            jobno="JOB-1",
+            topbottom_des="Top",
+            fabclr="Navy",
+            folding_part="Body",
+            lotno="LOT-1",
+            size="M",
+        )
+        detail_filter.return_value.order_by.return_value.values.return_value = [
+            {
+                "id": 73,
+                "roll_no": "ROLL-1",
+                "wgt_kg": Decimal("1.2990"),
+                "current_mtr": Decimal("5.0000"),
+            }
+        ]
+        detail_filter.return_value.update.return_value = 1
         request = RequestFactory().post(
             "/api/winding/save/",
             data=json.dumps(self.payload),
@@ -697,8 +1074,32 @@ class SaveWindingEntryTests(SimpleTestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(
             json.loads(response.content),
-            {"success": True, "id": 42, "detailCount": 1},
+            {
+                "success": True,
+                "id": 42,
+                "detailCount": 1,
+                "printedCount": 1,
+                "printErrors": [],
+            },
         )
+        print_post.assert_called_once_with(
+            "http://127.0.0.1:5000/api/fold/print",
+            json={
+                "unit_name": "Unit A",
+                "job_no": "JOB-1",
+                "tb_name": "Top",
+                "fab_color": "Navy",
+                "part": "Body",
+                "lot_no": "LOT-1",
+                "size": "M",
+                "wgt_kg": "1.2990",
+                "mtrs": "5.0000",
+                "id": "73",
+                "roll_no": "ROLL-1",
+            },
+            timeout=10,
+        )
+        detail_filter.return_value.update.assert_called_once_with(sticker=True)
         self.assertEqual(create_entry.call_args.kwargs["emp_id"], "EMP-1")
         self.assertEqual(create_entry.call_args.kwargs["current_kg"], Decimal("1.2990"))
         detail = create_details.call_args.args[0][0]
@@ -899,6 +1300,7 @@ class SaveRopeCuttingEntryTests(SimpleTestCase):
             "date": "2026-11-23",
             "unit": "Unit A",
             "jobNo": "JOB-1",
+            "process": "Elastic",
             "topBott": "Top",
             "colourCombo": "Navy",
             "foldingParts": "Body",
@@ -926,6 +1328,13 @@ class SaveRopeCuttingEntryTests(SimpleTestCase):
         ]
         link_query = MagicMock()
         link_query.update.return_value = 1
+        bundle_query = MagicMock()
+        bundle_query.order_by.return_value.values.return_value = [
+            {"id": 61, "bundle_qty": 2},
+            {"id": 62, "bundle_qty": 4},
+        ]
+        sticker_update_query = MagicMock()
+        sticker_update_query.update.return_value = 1
 
         with (
             patch("production_live_scan.views.Rope_cutting_data.objects.create") as header_create,
@@ -933,16 +1342,82 @@ class SaveRopeCuttingEntryTests(SimpleTestCase):
                 "production_live_scan.views.Rope_cutting_data_details.objects.bulk_create"
             ) as details_create,
             patch(
+                "production_live_scan.views.Rope_cutting_data_details.objects.filter",
+                side_effect=[bundle_query, sticker_update_query, sticker_update_query],
+            ) as bundle_details_filter,
+            patch(
                 "production_live_scan.views.folding_data_details.objects.filter",
                 side_effect=[selected_query, link_query],
             ) as fold_details_filter,
             patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+            patch("production_live_scan.views.requests.post") as print_post,
         ):
-            header_create.return_value = RopeCuttingDataModel(id=42)
+            header_create.return_value = RopeCuttingDataModel(
+                id=42,
+                unitname="Unit A",
+                jobno="JOB-1",
+                topbottom="Top",
+                color="Navy",
+                folding_part="Body",
+                lotno="LOT-1",
+                size="M",
+            )
             response = save_rope_cutting_entry(request)
 
         self.assertEqual(response.status_code, 201, json.loads(response.content))
-        self.assertEqual(json.loads(response.content)["id"], 42)
+        self.assertEqual(
+            json.loads(response.content),
+            {
+                "success": True,
+                "id": 42,
+                "detailCount": 2,
+                "rollCount": 1,
+                "printedCount": 2,
+                "printErrors": [],
+            },
+        )
+        self.assertEqual(
+            [call.kwargs["json"] for call in print_post.call_args_list],
+            [
+                {
+                    "unitname": "Unit A",
+                    "jobno": "JOB-1",
+                    "topbottom": "Top",
+                    "color": "Navy",
+                    "folding_part": "Body",
+                    "lotno": "LOT-1",
+                    "size": "M",
+                    "bundle_qty": "2",
+                    "id": "61",
+                },
+                {
+                    "unitname": "Unit A",
+                    "jobno": "JOB-1",
+                    "topbottom": "Top",
+                    "color": "Navy",
+                    "folding_part": "Body",
+                    "lotno": "LOT-1",
+                    "size": "M",
+                    "bundle_qty": "4",
+                    "id": "62",
+                },
+            ],
+        )
+        self.assertEqual(print_post.call_count, 2)
+        self.assertTrue(
+            all(
+                call.args[0] == "http://127.0.0.1:5000/api/fold/cutting/print"
+                and call.kwargs["timeout"] == 10
+                for call in print_post.call_args_list
+            )
+        )
+        self.assertEqual(sticker_update_query.update.call_count, 2)
+        self.assertTrue(
+            all(
+                call.kwargs == {"sticker": True}
+                for call in sticker_update_query.update.call_args_list
+            )
+        )
         header_values = header_create.call_args.kwargs
         self.assertEqual(
             {key: value for key, value in header_values.items() if key != "date"},
@@ -954,6 +1429,7 @@ class SaveRopeCuttingEntryTests(SimpleTestCase):
                 "folding_part": "Body",
                 "lotno": "LOT-1",
                 "size": "M",
+                "process": "Elastic",
                 "cutting_qty": "12",
                 "current_qty": "6",
                 "total_roll": 1,
@@ -971,6 +1447,21 @@ class SaveRopeCuttingEntryTests(SimpleTestCase):
             rope_cutting__isnull=True,
         )
         link_query.update.assert_called_once_with(rope_cutting=42)
+
+    def test_requires_process_selection(self):
+        self.payload.pop("process")
+        request = RequestFactory().post(
+            "/api/winding/rope-cutting/save/",
+            data=json.dumps(self.payload),
+            content_type="application/json",
+        )
+
+        with patch("production_live_scan.views.Rope_cutting_data.objects.create") as header_create:
+            response = save_rope_cutting_entry(request)
+
+        self.assertEqual(response.status_code, 400)
+        self.assertEqual(json.loads(response.content)["error"], "Process is required.")
+        header_create.assert_not_called()
 
     def test_rejects_bundle_quantities_that_do_not_match_current_qty(self):
         self.payload["bundles"] = [{"qty": 5}]
