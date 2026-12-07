@@ -12,4 +12,7 @@ urlpatterns = [
 
     path("details/", views.grievance_api),
     path("details/<str:grievance_id>/", views.grievance_api),
+
+    path("empstaff/", views.EmpStaff_Api),
+    
 ]
