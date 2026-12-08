@@ -427,3 +427,142 @@ def html_to_pdf(request):
             },
             status=500
         )
+
+
+
+import json
+from io import BytesIO
+
+from django.http import JsonResponse, HttpResponse
+from django.views.decorators.csrf import csrf_exempt
+
+from docx import Document
+from docx.shared import Inches, Pt, RGBColor
+from docx.enum.text import WD_ALIGN_PARAGRAPH
+from docx.enum.section import WD_SECTION
+
+
+@csrf_exempt
+def json_to_word(request):
+
+    if request.method != "POST":
+        return JsonResponse({
+            "status": "error",
+            "message": "Only POST method is allowed"
+        }, status=405)
+
+    try:
+        data = json.loads(request.body.decode("utf-8"))
+
+        document = Document()
+
+        # Page margins
+        section = document.sections[0]
+        section.top_margin = Inches(0.7)
+        section.bottom_margin = Inches(0.7)
+        section.left_margin = Inches(0.8)
+        section.right_margin = Inches(0.8)
+
+        # Default font
+        styles = document.styles
+        styles["Normal"].font.name = "Calibri"
+        styles["Normal"].font.size = Pt(11)
+
+        # Document title
+        title = data.get("title", "Untitled Document")
+
+        heading = document.add_heading(title, level=0)
+        heading.alignment = WD_ALIGN_PARAGRAPH.CENTER
+
+        # Document type
+        document_type = data.get("documentType")
+
+        if document_type:
+            p = document.add_paragraph()
+            p.alignment = WD_ALIGN_PARAGRAPH.CENTER
+            run = p.add_run(document_type)
+            run.bold = True
+            run.font.color.rgb = RGBColor(100, 100, 100)
+
+        # Executive Summary
+        executive_summary = data.get("executiveSummary")
+
+        if executive_summary:
+            document.add_heading("Executive Summary", level=1)
+            document.add_paragraph(executive_summary)
+
+        # Sections
+        for section_data in data.get("sections", []):
+
+            section_heading = section_data.get("heading")
+
+            if section_heading:
+                document.add_heading(section_heading, level=1)
+
+            # Paragraphs
+            for paragraph in section_data.get("paragraphs", []):
+                document.add_paragraph(paragraph)
+
+            # Bullet Points
+            for bullet in section_data.get("bulletPoints", []):
+                document.add_paragraph(
+                    bullet,
+                    style="List Bullet"
+                )
+
+        # Action Items
+        action_items = data.get("actionItems", [])
+
+        if action_items:
+            document.add_heading("Action Items", level=1)
+
+            for item in action_items:
+
+                if isinstance(item, dict):
+                    text = item.get("task", str(item))
+                else:
+                    text = str(item)
+
+                document.add_paragraph(
+                    text,
+                    style="List Bullet"
+                )
+
+        # Conclusion
+        conclusion = data.get("conclusion")
+
+        if conclusion:
+            document.add_heading("Conclusion", level=1)
+            document.add_paragraph(conclusion)
+
+        # Save document in memory
+        buffer = BytesIO()
+        document.save(buffer)
+        buffer.seek(0)
+
+        # Return downloadable Word file
+        response = HttpResponse(
+            buffer.getvalue(),
+            content_type=(
+                "application/vnd.openxmlformats-officedocument."
+                "wordprocessingml.document"
+            )
+        )
+
+        response["Content-Disposition"] = (
+            'attachment; filename="generated_document.docx"'
+        )
+
+        return response
+
+    except json.JSONDecodeError:
+        return JsonResponse({
+            "status": "error",
+            "message": "Invalid JSON"
+        }, status=400)
+
+    except Exception as e:
+        return JsonResponse({
+            "status": "error",
+            "message": str(e)
+        }, status=500)
