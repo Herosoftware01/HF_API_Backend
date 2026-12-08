@@ -303,7 +303,7 @@ def RollChecking_Details(request):
         fields = [
             'empid_checker', 'checker_name', 'empid_helper', 'helper_name', 'mach_id', 'jobno', 
             'colour', 'dcno', 'dia', 'lotno', 'type', 'fabric', 'weight', 'meter', 'gsm', 'a_gsm', 'f_dia', 
-            'remark', 'timer', 'image', 'submit', 'submit_date'
+            'remark', 'timer', 'image', 'submit', 'submit_date','tpoints', 'grade'
         ]
 
         values = {
@@ -352,7 +352,7 @@ def RollChecking_Details(request):
 
         fields = [
             'remark', 'timer', 'submit', 'submit_date',
-            'a_gsm', 'f_dia', 'meter'
+            'a_gsm', 'f_dia', 'meter', 'tpoints', 'grade'
         ]
 
         for field in fields:
@@ -482,7 +482,6 @@ def RollChecking_Defect(request):
                 dcno=data.get('dcno'),
                 defectcode=data['defectcode'],
                 defectname=data['defectname'],
-                subname=data.get('subname'),
                 points=data.get('points'),
                 holes=data.get('holes'),
                 inches=data.get('inches'),
@@ -510,7 +509,7 @@ def RollChecking_Defect(request):
 
         for field in [
             'rlno', 'colour', 'dcno', 'defectcode', 'inches', 'counts', 'entrytype',
-            'defectname', 'subname', 'points', 'tpoints', 'tcounts', 'holes', 'meter'
+            'defectname', 'points', 'tpoints', 'tcounts', 'holes', 'meter'
         ]:
             if field in data:
                 setattr(obj, field, data[field])

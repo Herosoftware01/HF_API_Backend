@@ -73,7 +73,9 @@ class RollCheckingDetails(models.Model):
     timer = models.CharField(db_column='Timer',max_length=50, blank=True, null=True) 
     image = models.CharField(max_length=100, blank=True, null=True)
     submit = models.BooleanField(default=False)
-    submit_date =  models.DateTimeField(blank=True, null=True)    
+    submit_date =  models.DateTimeField(blank=True, null=True)
+    tpoints = models.IntegerField(blank=True, null=True)
+    grade = models.CharField(max_length=1, blank=True, null=True)
 
     class Meta:
         constraints = [
@@ -117,7 +119,6 @@ class RollCheckingDefect(models.Model):
     dcno = models.CharField(max_length=30, blank=True, null=True)
     defectcode = models.CharField(max_length=30)
     defectname = models.CharField(max_length=100)
-    subname = models.CharField(max_length=100, blank=True, null=True)
     points = models.IntegerField(blank=True, null=True)
     inches = models.IntegerField(blank=True, null=True)
     holes = models.IntegerField(blank=True, null=True)

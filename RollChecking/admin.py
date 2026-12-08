@@ -39,7 +39,7 @@ class MistakeMasterAdmin(admin.ModelAdmin):
 
     list_filter = ('mist_type',)
 
-    ordering = ('mist_position',)
+    ordering = ('id',)
 
     def image_preview(self, obj):
         if obj and obj.mist_img:
