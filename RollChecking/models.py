@@ -73,7 +73,9 @@ class RollCheckingDetails(models.Model):
     timer = models.CharField(db_column='Timer',max_length=50, blank=True, null=True) 
     image = models.CharField(max_length=100, blank=True, null=True)
     submit = models.BooleanField(default=False)
-    submit_date =  models.DateTimeField(blank=True, null=True)    
+    submit_date =  models.DateTimeField(blank=True, null=True)
+    tpoints = models.IntegerField(blank=True, null=True)
+    grade = models.CharField(max_length=1, blank=True, null=True)
 
     class Meta:
         constraints = [
@@ -117,7 +119,6 @@ class RollCheckingDefect(models.Model):
     dcno = models.CharField(max_length=30, blank=True, null=True)
     defectcode = models.CharField(max_length=30)
     defectname = models.CharField(max_length=100)
-    subname = models.CharField(max_length=100, blank=True, null=True)
     points = models.IntegerField(blank=True, null=True)
     inches = models.IntegerField(blank=True, null=True)
     holes = models.IntegerField(blank=True, null=True)
@@ -127,105 +128,6 @@ class RollCheckingDefect(models.Model):
     entrytype = models.CharField(max_length=30, blank=True, null=True)
     date = models.DateTimeField(auto_now_add=True)
     meter= models.DecimalField(max_digits=18, decimal_places=2, blank=True, null=True)
-
-
-class MasterMistakes(models.Model):
-    choice = (
-        ('C','Count'),
-        ('M','Meter'),
-        ('P','Popup'),
-        ('CM','C & M')
-    )
-    sl = models.AutoField(primary_key=True)
-    type = models.CharField(max_length=1)
-    dt = models.DateTimeField(auto_now_add=True)
-    mist1_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist2_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist3_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist4_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist5_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist6_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist7_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist8_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist9_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist10_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist11_eng = models.CharField(max_length=50, blank=True, null=True)
-    mist12_eng = models.CharField(max_length=50,blank=True, null=True)
-    mist13_eng = models.CharField(max_length=50, blank=True, null=True)
-
-    m1_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m2_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m3_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m4_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m5_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m6_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m7_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m8_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m9_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m10_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m11_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m12_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-    m13_choice = models.CharField(max_length=2, choices=choice, blank=True, null=True)
-
-    mist1_ta = models.CharField(max_length=50, blank=True, null=True)
-    mist2_ta = models.CharField(max_length=50, blank=True, null=True)
-    mist3_ta = models.CharField(max_length=50, blank=True, null=True)
-    mist4_ta = models.CharField(max_length=50, blank=True, null=True)
-    mist5_ta = models.CharField(max_length=50, blank=True, null=True)
-    mist6_ta = models.CharField(max_length=50, blank=True, null=True)
-    mist7_ta = models.CharField(max_length=50,blank=True, null=True)
-    mist8_ta = models.CharField(max_length=50, blank=True, null=True)
-    mist9_ta = models.CharField(max_length=50,blank=True, null=True)
-    mist10_ta = models.CharField(max_length=50,blank=True, null=True)
-    mist11_ta = models.CharField(max_length=50,blank=True, null=True)
-    mist12_ta = models.CharField( max_length=50,blank=True, null=True)
-    mist13_ta = models.CharField( max_length=50,blank=True, null=True)
-
-    mist1_hin = models.CharField( max_length=50,blank=True, null=True)
-    mist2_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist3_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist4_hin = models.CharField( max_length=50,blank=True, null=True)
-    mist5_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist6_hin = models.CharField(max_length=50, blank=True, null=True)
-    mist7_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist8_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist9_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist10_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist11_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist12_hin = models.CharField(max_length=50,blank=True, null=True)
-    mist13_hin = models.CharField(max_length=50,blank=True, null=True)
-
-    mist1_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist2_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist3_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist4_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist5_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist6_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist7_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist8_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist9_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist10_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist11_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist12_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-    mist13_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
-
-    m1 = models.CharField(max_length=10, blank=True, null=True)
-    m2 = models.CharField(max_length=10, blank=True, null=True)
-    m3 = models.CharField(max_length=10, blank=True, null=True)
-    m4 = models.CharField(max_length=10, blank=True, null=True)
-    m5 = models.CharField(max_length=10, blank=True, null=True)
-    m6 = models.CharField(max_length=10, blank=True, null=True)
-    m7 = models.CharField(max_length=10, blank=True, null=True)
-    m8 = models.CharField(max_length=10, blank=True, null=True)
-    m9 = models.CharField(max_length=10, blank=True, null=True)
-    m10 = models.CharField(max_length=10, blank=True, null=True)
-    m11 = models.CharField(max_length=10, blank=True, null=True)
-    m12 = models.CharField(max_length=10, blank=True, null=True)
-    m13 = models.CharField(max_length=10, blank=True, null=True)
-
-    class Meta:
-        managed = False
-        db_table = 'RollChecking_mastermistakes'
 
 
 class DefectCategory(models.Model):
@@ -272,4 +174,16 @@ class DefectMaster(models.Model):
 
     def __str__(self):
         return f"{self.defect_code} - {self.defectname}"            
-                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          
+
+class MistakeMaster(models.Model):
+    id = models.AutoField(primary_key=True)
+    mist_code = models.CharField(max_length=10, unique=True)
+    mist_type = models.CharField(max_length=5)
+    mist_eng = models.CharField(max_length=50) 
+    mist_ta = models.CharField(max_length=50) 
+    mist_hin = models.CharField(max_length=50)
+    mist_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
+    mist_position = models.IntegerField(blank=True, null=True)
+
+    def __str__(self):
+        return f"{self.mist_code} - {self.mist_eng}"
