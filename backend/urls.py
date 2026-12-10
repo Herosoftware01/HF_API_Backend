@@ -50,6 +50,7 @@ urlpatterns = [
     path('cutting_module/', include('cutting_module.urls')),
     path('grievance/', include('Grievance.urls')),
     path('cmt/', include('cmt.urls')),
+    path('production_master/', include('production_master.urls')),
 ] 
 
 

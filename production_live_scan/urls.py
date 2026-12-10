@@ -117,4 +117,6 @@ urlpatterns = [
     path('api/winding/folding-rolls/', views.get_rope_cutting_available_rolls, name='rope_cutting_available_rolls'),
     path('api/winding/rope-cutting/save/', views.save_rope_cutting_entry, name='save_rope_cutting_entry'),
     path('api/winding/save/', views.save_winding_entry, name='save_winding_entry'),
+    path('api/kgs-assign/bundles/', views.get_kgs_assign_bundles, name='kgs_assign_bundles'),
+    path('api/kgs-assign/save/', views.save_kgs_assign_bundles, name='save_kgs_assign_bundles'),
 ]  

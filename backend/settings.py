@@ -114,7 +114,8 @@ INSTALLED_APPS = [
     'weighing',
     'cutting_module',
     'Grievance',
-    'cmt'
+    'cmt',
+    'production_master'
 
 ]
 

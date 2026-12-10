@@ -98,7 +98,8 @@ class dependency(models.Model):
     verify_user = models.CharField(max_length=50, blank=True, null=True)
     verify_date = models.DateTimeField(blank=True, null=True)
     part=models.CharField(max_length=50, blank=True, null=True)
-    trn = models.CharField(max_length=50, blank=True, null=True) 
+    trn = models.CharField(max_length=50, blank=True, null=True)
+    include_wgt = models.BooleanField(default=False)
     # assemply_scan = models.BooleanField(default=False)
 
 
@@ -489,6 +490,7 @@ class folding_data_details(models.Model):
     w_id = models.IntegerField(blank=True, null=True)
     rope_cutting = models.IntegerField(blank=True, null=True)
     sticker = models.BooleanField(default=False)
+    kgs_scan = models.BooleanField(default=False)
 
 
 class ViewCuttingQtyDetailsLotUnit(models.Model):
@@ -595,3 +597,17 @@ class rope_stock(models.Model):
     stock_qty = models.IntegerField()
     lot_no = models.IntegerField()
     unit_name = models.CharField(max_length=100)
+
+class neck_piping_stock(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50)
+    color = models.CharField(max_length=100)
+    stock_kg = models.DecimalField(max_digits=38, decimal_places=4)
+    lot_no = models.IntegerField()
+    unit_name = models.CharField(max_length=100)
+    machine = models.CharField(max_length=100)
+    machine_id = models.IntegerField()
+    folding_part = models.CharField(max_length=100, blank=True)
+
+

@@ -33,6 +33,8 @@ from .views import (
     get_winding_cutting_sizes,
     get_rope_cutting_available_rolls,
     get_rope_assembly_bundles,
+    get_kgs_assign_bundles,
+    save_kgs_assign_bundles,
     deduct_rope_stock_for_bundles,
     get_winding_summary_details,
     delete_process_dependency,
@@ -297,6 +299,171 @@ class RopeAssemblyBundleTests(SimpleTestCase):
             stock_qty=4,
         )
         detail.save.assert_called_once_with(update_fields=["scan"])
+
+
+class KgsAssignBundleTests(SimpleTestCase):
+    def test_lists_unscanned_details_for_online_machine_job_and_top_bottom(self):
+        request = APIRequestFactory().get(
+            "/api/kgs-assign/bundles/",
+            {
+                "machine_identity": "M-9",
+                "unit_id": 1,
+                "line_id": 2,
+                "date": "2026-12-10",
+            },
+        )
+        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+        machine = SimpleNamespace(id=9, Identity="M-9")
+        unit = SimpleNamespace(id=1, name="Unit A")
+        online_allocation = SimpleNamespace(status=True, jobno="JOB-1", top_bottom="Top")
+        detail = SimpleNamespace(
+            id=101,
+            roll_no="ROLL-1",
+            color="Navy",
+            lotno="7",
+            fabric="Cotton",
+            wgt_kg=Decimal("1.2500"),
+            folding_data_id=SimpleNamespace(
+                color="Navy",
+                lotno="7",
+                size="M",
+                folding_part="Neck",
+            ),
+        )
+
+        with (
+            patch("production_live_scan.views.machine_details.objects.filter") as machine_filter,
+            patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
+            patch("production_live_scan.views.Line.objects.filter") as line_filter,
+            patch("production_live_scan.views.MachineAllocation.objects.filter") as machine_line_filter,
+            patch("production_live_scan.views.emp_allocate.objects.filter") as allocation_filter,
+            patch("production_live_scan.views.folding_data_details.objects.filter") as details_filter,
+        ):
+            machine_filter.return_value.first.return_value = machine
+            unit_filter.return_value.first.return_value = unit
+            line_filter.return_value.exists.return_value = True
+            machine_line_filter.return_value.order_by.return_value.first.return_value = SimpleNamespace(
+                unit_id=1,
+                line_id=2,
+            )
+            allocation_filter.return_value.order_by.return_value.first.return_value = online_allocation
+            details_filter.return_value.select_related.return_value.order_by.return_value = [detail]
+
+            response = get_kgs_assign_bundles(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["job_no"], "JOB-1")
+        self.assertEqual(response.data["top_bottom"], "Top")
+        self.assertEqual(response.data["bundles"][0]["id"], 101)
+        self.assertEqual(response.data["bundles"][0]["wgt_kg"], "1.2500")
+        details_filter.assert_called_once_with(
+            folding_data_id__jobno__iexact="JOB-1",
+            folding_data_id__topbottom_des__iexact="Top",
+            folding_data_id__unitname__iexact="Unit A",
+            kgs_scan=False,
+        )
+
+    def test_scanning_bundles_adds_decimal_weight_and_marks_them_unavailable(self):
+        request = APIRequestFactory().post(
+            "/api/kgs-assign/save/",
+            {
+                "machine_identity": "M-9",
+                "unit_id": 1,
+                "date": "2026-12-10",
+                "detail_ids": [101, 102, 103],
+            },
+            format="json",
+        )
+        force_authenticate(request, user=SimpleNamespace(is_authenticated=True))
+        machine = SimpleNamespace(id=9, Identity="M-9")
+        unit = SimpleNamespace(id=1, name="Unit A")
+        online_allocation = SimpleNamespace(
+            status=True,
+            jobno="JOB-1",
+            top_bottom="Top",
+        )
+        parent = SimpleNamespace(color="Navy", lotno="7", folding_part="Neck")
+        details = [
+            MagicMock(
+                id=101,
+                wgt_kg=Decimal("1.2500"),
+                color="Navy",
+                lotno="7",
+                folding_data_id=parent,
+            ),
+            MagicMock(
+                id=102,
+                wgt_kg=Decimal("2.5000"),
+                color="Navy",
+                lotno="7",
+                folding_data_id=parent,
+            ),
+            MagicMock(
+                id=103,
+                wgt_kg=Decimal("0.5000"),
+                color="Black",
+                lotno="8",
+                folding_data_id=SimpleNamespace(
+                    color="Black",
+                    lotno="8",
+                    folding_part="Piping",
+                ),
+            ),
+        ]
+        existing_stock = MagicMock(stock_kg=Decimal("100.0000"))
+
+        with (
+            patch("production_live_scan.views.machine_details.objects.filter") as machine_filter,
+            patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
+            patch("production_live_scan.views.Line.objects.filter") as line_filter,
+            patch("production_live_scan.views.MachineAllocation.objects.filter") as machine_line_filter,
+            patch("production_live_scan.views.emp_allocate.objects.filter") as allocation_filter,
+            patch("production_live_scan.views.folding_data_details.objects.select_for_update") as detail_lock,
+            patch("production_live_scan.views.neck_piping_stock.objects.select_for_update") as stock_lock,
+            patch("production_live_scan.views.neck_piping_stock.objects.create") as stock_create,
+            patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+        ):
+            machine_filter.return_value.first.return_value = machine
+            unit_filter.return_value.first.return_value = unit
+            line_filter.return_value.exists.return_value = True
+            machine_line_filter.return_value.order_by.return_value.first.return_value = SimpleNamespace(
+                unit_id=1,
+                line_id=2,
+            )
+            allocation_filter.return_value.order_by.return_value.first.return_value = online_allocation
+            detail_lock.return_value.filter.return_value.select_related.return_value.order_by.return_value = details
+            stock_lock.return_value.filter.return_value.first.side_effect = [existing_stock, None]
+
+            response = save_kgs_assign_bundles(request)
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["total_kg"], "4.2500")
+        self.assertEqual(existing_stock.stock_kg, Decimal("103.7500"))
+        existing_stock.save.assert_called_once_with(update_fields=["stock_kg"])
+        stock_lock.return_value.filter.assert_any_call(
+            job_no__iexact="JOB-1",
+            topbottom__iexact="Top",
+            color__iexact="Navy",
+            folding_part__iexact="Neck",
+            lot_no=7,
+            unit_name__iexact="Unit A",
+            machine__iexact="M-9",
+            machine_id=9,
+        )
+        stock_create.assert_called_once_with(
+            job_no="JOB-1",
+            topbottom="Top",
+            color="Black",
+            folding_part="Piping",
+            stock_kg=Decimal("0.5000"),
+            lot_no=8,
+            unit_name="Unit A",
+            machine="M-9",
+            machine_id=9,
+        )
+        for detail in details:
+            self.assertTrue(detail.kgs_scan)
+            detail.save.assert_called_once_with(update_fields=["kgs_scan"])
 
 
 class ElasticAssemblyBundleTests(SimpleTestCase):
@@ -1823,6 +1990,40 @@ class DependencyVerificationTests(SimpleTestCase):
 
 
 class DependencyMutationPasswordTests(SimpleTestCase):
+    def test_save_persists_include_wgt(self):
+        request = RequestFactory().post(
+            "/save_process_dependency/",
+            data=json.dumps({
+                "password": "12345",
+                "dependencies": [{
+                    "job_no": "J7123A",
+                    "tb_id": 3,
+                    "process_id": 7,
+                    "include_wgt": True,
+                }],
+            }),
+            content_type="application/json",
+        )
+        existing_group = MagicMock()
+        existing_group.filter.return_value.exists.return_value = False
+        existing_group.exists.return_value = False
+        dependency_row = MagicMock()
+
+        with (
+            patch("production_live_scan.views.dependency") as dependency_model,
+            patch("production_live_scan.views.dependency_data"),
+            patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+        ):
+            dependency_model.objects.select_for_update.return_value.filter.return_value = existing_group
+            dependency_model.objects.filter.return_value.order_by.return_value.first.return_value = None
+            dependency_model.return_value = dependency_row
+
+            response = save_process_dependency(request)
+
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(dependency_row.include_wgt)
+        dependency_row.save.assert_called_once()
+
     def test_save_accepts_action_password(self):
         request = RequestFactory().post(
             "/save_process_dependency/",

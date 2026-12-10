@@ -9,7 +9,7 @@ from django.db import DatabaseError, transaction
 from django.core.exceptions import ValidationError
 from imp_reports.models import UnitBundlereport
 from bundle_tracking.models import TrsMcutstickerprod,MasUnit,MasTopbottom
-from qcapp.models import Unit,Line,machine_details,emp_allocate,Empwisesal
+from qcapp.models import Unit,Line,machine_details,emp_allocate,Empwisesal,MachineAllocation
 from .models import Assembly_data,elastic_cut_sticker,ViewFabricfoldingRibdetails,ViewCuttingQtyDetailsLotUnit,ViewUnitFoldDeliveryDetails,ViewElasticCons,ViewCuttingQtyDetailsUnit,ViewOrdersummaryUnit,ViewCuttingQtyDetails,ViewOrdersummary,ViewAccessoryorderqtyElastic,elastic_cons,bundle_transfer,end_line_data, unit_input,ViewOrderdetails,sub_bundle_unit_transfer, Msizes,dependency,dependency_data,PreporatoryEntry,ViewRibdelPreparatory,RibdelEntry,VueCutPlnStat,Elastic_cutting_qty,Elastic_cutting_qty_details,ElasticDelivery,ElasticDeliveryDetails,ViewRibdeliveryDetails,neck_rip_data,neck_rip_stock
 from django.utils.dateparse import parse_date, parse_datetime
 from django.utils import timezone
@@ -43,6 +43,7 @@ from .models import (
     Rope_cutting_data_details,
     elastic_stock,
     rope_stock,
+    neck_piping_stock,
 )
 
 # @require_GET
@@ -3168,6 +3169,7 @@ def get_process_details(request):
                 'Process_des': dep.process_des,
                 'mc': dep.mc,
                 'Part': dep.part,
+                'include_wgt': bool(dep.include_wgt),
                 'thrd': dep.thrd,
                 'preporatory_data': preporatory_data if current_trn == 'R' else [],
 
@@ -3250,6 +3252,7 @@ def get_process_details(request):
                 item['saved_verify'] = bool(
                     existing_dep.verify
                 )
+                item['include_wgt'] = bool(existing_dep.include_wgt)
 
                 saved_children = (
                     existing_dep.data_entries
@@ -3276,6 +3279,7 @@ def get_process_details(request):
                 item['saved_and_or'] = 0
                 item['saved_or_only'] = 0
                 item['saved_verify'] = False
+                item['include_wgt'] = False
                 item['saved_selected_processes'] = []
                 item['saved_or_selected_processes'] = []
 
@@ -3283,6 +3287,7 @@ def get_process_details(request):
             item['saved_and_or'] = 0
             item['saved_or_only'] = 0
             item['saved_verify'] = False
+            item['include_wgt'] = False
             item['saved_selected_processes'] = []
             item['saved_or_selected_processes'] = []
 
@@ -3443,6 +3448,7 @@ def save_process_dependency(request):
                     dep.process_des = row.get('process_des')
                     dep.part = row.get('part')
                     dep.trn = row.get('trn')
+                    dep.include_wgt = bool(row.get('include_wgt', False))
                     dep.mc = row.get('mc')
                     # The procedure can return values such as "NIL", while the
                     # model stores Thread as an integer. Treat non-numeric
@@ -6046,6 +6052,264 @@ def get_rope_cutting_available_rolls(request):
         for item in details
     ]
     return JsonResponse({'rolls': rolls})
+
+
+def _get_online_kgs_assign_context(machine_identity, unit_id, line_id, selected_date):
+    machine_identity = str(machine_identity or '').strip()
+    if not machine_identity:
+        raise ValueError('Machine ID is required.')
+
+    machine = machine_details.objects.filter(
+        Identity__iexact=machine_identity,
+    ).first()
+    if not machine:
+        raise ValueError('Machine was not found.')
+
+    unit = Unit.objects.filter(pk=unit_id).first()
+    if not unit:
+        raise ValueError('Selected unit was not found.')
+    machine_line = (
+        MachineAllocation.objects
+        .filter(machine_id=machine.id)
+        .order_by('-id')
+        .first()
+    )
+    if not machine_line or machine_line.unit_id != unit_id:
+        raise ValueError('Machine is not allocated to the selected unit and line.')
+    if line_id is None:
+        line_id = machine_line.line_id
+    elif machine_line.line_id != line_id:
+        raise ValueError('Machine is not allocated to the selected unit and line.')
+    if not Line.objects.filter(pk=line_id, unit_id=unit_id).exists():
+        raise ValueError('Selected line does not belong to this unit.')
+
+    allocation = (
+        emp_allocate.objects
+        .filter(
+            machine_id=machine.id,
+            unit=unit_id,
+            line=line_id,
+            date__date=selected_date,
+        )
+        .order_by('-date', '-id')
+        .first()
+    )
+    if not allocation or not allocation.status:
+        raise ValueError('Machine is not online on the selected unit and line.')
+    job_no = str(allocation.jobno or '').strip()
+    top_bottom = str(allocation.top_bottom or '').strip()
+    if not job_no or not top_bottom:
+        raise ValueError('Online machine does not have a Job No and Top/Bottom.')
+
+    return machine, unit, job_no, top_bottom
+
+
+def _get_kgs_assign_date(value):
+    if not value:
+        return timezone.localdate()
+    selected_date = parse_date(str(value))
+    if selected_date is None:
+        raise ValueError('Date must use YYYY-MM-DD format.')
+    return selected_date
+
+
+@api_view(["GET"])
+@permission_classes([permissions.IsAuthenticated])
+def get_kgs_assign_bundles(request):
+    try:
+        unit_id = int(request.query_params.get('unit_id', ''))
+        line_id = int(request.query_params.get('line_id', ''))
+    except (TypeError, ValueError):
+        return Response(
+            {'error': 'Unit and line must be valid numbers.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+    try:
+        selected_date = _get_kgs_assign_date(request.query_params.get('date'))
+        machine, unit, job_no, top_bottom = _get_online_kgs_assign_context(
+            request.query_params.get('machine_identity'),
+            unit_id,
+            line_id,
+            selected_date,
+        )
+    except ValueError as error:
+        return Response(
+            {'error': str(error)},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    details = (
+        folding_data_details.objects
+        .filter(
+            folding_data_id__jobno__iexact=job_no,
+            folding_data_id__topbottom_des__iexact=top_bottom,
+            folding_data_id__unitname__iexact=unit.name,
+            kgs_scan=False,
+        )
+        .select_related('folding_data_id')
+        .order_by('id')
+    )
+    bundles = [{
+        'id': detail.id,
+        'roll_no': detail.roll_no or '',
+        'color': detail.color or detail.folding_data_id.color or '',
+        'lot_no': detail.lotno or detail.folding_data_id.lotno or '',
+        'fabric': detail.fabric or '',
+        'size': detail.folding_data_id.size or '',
+        'folding_part': detail.folding_data_id.folding_part or '',
+        'wgt_kg': str(detail.wgt_kg or Decimal('0')),
+    } for detail in details]
+
+    return Response({
+        'machine_identity': machine.Identity,
+        'machine_id': machine.id,
+        'unit_name': unit.name,
+        'job_no': job_no,
+        'top_bottom': top_bottom,
+        'date': selected_date.isoformat(),
+        'bundles': bundles,
+    })
+
+
+@api_view(["POST"])
+@permission_classes([permissions.IsAuthenticated])
+def save_kgs_assign_bundles(request):
+    data = request.data
+    try:
+        unit_value = data.get('unit_id')
+        if unit_value in (None, ''):
+            raise ValueError('Selected unit is required.')
+        unit_id = int(unit_value)
+        line_value = data.get('line_id')
+        line_id = int(line_value) if line_value not in (None, '') else None
+        selected_date = _get_kgs_assign_date(data.get('date'))
+        detail_ids = data.get('detail_ids')
+        if not isinstance(detail_ids, list) or not detail_ids:
+            raise ValueError('Scan at least one bundle before saving.')
+        if any(isinstance(value, bool) or not str(value).isdigit() for value in detail_ids):
+            raise ValueError('Bundle IDs must be positive whole numbers.')
+        detail_ids = [int(value) for value in detail_ids]
+        if any(value <= 0 for value in detail_ids):
+            raise ValueError('Bundle IDs must be positive whole numbers.')
+        if len(set(detail_ids)) != len(detail_ids):
+            raise ValueError('A bundle cannot be scanned more than once.')
+        machine_identity = str(data.get('machine_identity') or '').strip()
+    except (TypeError, ValueError) as error:
+        return Response(
+            {'error': str(error) or 'Machine, unit, line, date and bundle IDs are required and must be valid.'},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    try:
+        with transaction.atomic():
+            machine, unit, job_no, top_bottom = _get_online_kgs_assign_context(
+                machine_identity,
+                unit_id,
+                line_id,
+                selected_date,
+            )
+            details = list(
+                folding_data_details.objects
+                .select_for_update()
+                .filter(
+                    id__in=detail_ids,
+                    folding_data_id__jobno__iexact=job_no,
+                    folding_data_id__topbottom_des__iexact=top_bottom,
+                    folding_data_id__unitname__iexact=unit.name,
+                    kgs_scan=False,
+                )
+                .select_related('folding_data_id')
+                .order_by('id')
+            )
+            if len(details) != len(detail_ids):
+                return Response(
+                    {'error': 'One or more bundles are unavailable or have already been scanned.'},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+            stock_groups = {}
+            total_kg = Decimal('0')
+            for detail in details:
+                try:
+                    weight = Decimal(str(detail.wgt_kg or 0))
+                except InvalidOperation:
+                    raise ValueError(f'Bundle {detail.id} has an invalid weight.')
+                if not weight.is_finite() or weight < 0:
+                    raise ValueError(f'Bundle {detail.id} has an invalid weight.')
+                if weight.as_tuple().exponent < -4:
+                    raise ValueError(f'Bundle {detail.id} weight supports at most 4 decimal places.')
+
+                entry = detail.folding_data_id
+                color = str(detail.color or entry.color or '').strip()
+                folding_part = str(entry.folding_part or '').strip()
+                lot_text = str(detail.lotno or entry.lotno or '').strip()
+                if not color or not lot_text:
+                    raise ValueError(f'Bundle {detail.id} is missing color or lot number.')
+                try:
+                    lot_decimal = Decimal(lot_text)
+                    if not lot_decimal.is_finite() or lot_decimal != lot_decimal.to_integral_value():
+                        raise ValueError
+                    lot_no = int(lot_decimal)
+                except (InvalidOperation, ValueError):
+                    raise ValueError(f'Bundle {detail.id} lot number must be a whole number.')
+
+                group_key = (color.casefold(), lot_no, folding_part.casefold())
+                if group_key not in stock_groups:
+                    stock_groups[group_key] = {
+                        'color': color,
+                        'folding_part': folding_part,
+                        'lot_no': lot_no,
+                        'weight': Decimal('0'),
+                    }
+                stock_groups[group_key]['weight'] += weight
+                total_kg += weight
+
+            if total_kg <= 0:
+                raise ValueError('Scanned bundles must have a total weight greater than zero.')
+
+            for stock_group in stock_groups.values():
+                stock = (
+                    neck_piping_stock.objects
+                    .select_for_update()
+                    .filter(
+                        job_no__iexact=job_no,
+                        topbottom__iexact=top_bottom,
+                        color__iexact=stock_group['color'],
+                        folding_part__iexact=stock_group['folding_part'],
+                        lot_no=stock_group['lot_no'],
+                        unit_name__iexact=unit.name,
+                        machine__iexact=machine.Identity,
+                        machine_id=machine.id,
+                    )
+                    .first()
+                )
+                if stock:
+                    stock.stock_kg = Decimal(str(stock.stock_kg or 0)) + stock_group['weight']
+                    stock.save(update_fields=['stock_kg'])
+                else:
+                    neck_piping_stock.objects.create(
+                        job_no=job_no,
+                        topbottom=top_bottom,
+                        color=stock_group['color'],
+                        folding_part=stock_group['folding_part'],
+                        stock_kg=stock_group['weight'],
+                        lot_no=stock_group['lot_no'],
+                        unit_name=unit.name,
+                        machine=machine.Identity,
+                        machine_id=machine.id,
+                    )
+
+            for detail in details:
+                detail.kgs_scan = True
+                detail.save(update_fields=['kgs_scan'])
+    except ValueError as error:
+        return Response({'error': str(error)}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response({
+        'success': True,
+        'bundle_count': len(details),
+        'total_kg': str(total_kg),
+    }, status=status.HTTP_200_OK)
 
 
 @csrf_exempt
