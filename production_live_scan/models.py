@@ -100,6 +100,7 @@ class dependency(models.Model):
     part=models.CharField(max_length=50, blank=True, null=True)
     trn = models.CharField(max_length=50, blank=True, null=True)
     include_wgt = models.BooleanField(default=False)
+    kgs_part = models.CharField(max_length=50, blank=True, null=True)
     # assemply_scan = models.BooleanField(default=False)
 
 
@@ -610,4 +611,13 @@ class neck_piping_stock(models.Model):
     machine_id = models.IntegerField()
     folding_part = models.CharField(max_length=100, blank=True)
 
+class ViewPcswgtNeckSeri(models.Model):
+    jobno = models.CharField(db_column='Jobno', max_length=50)
+    topbottom_des = models.CharField(db_column='TopBottom_des', max_length=50, blank=True, null=True)
+    portion_des = models.CharField(db_column='Portion_des', max_length=50, blank=True, null=True) 
+    name = models.CharField(db_column='Name', max_length=35)
+    pcswgt = models.DecimalField(db_column='PCSWGT', max_digits=18, decimal_places=2)
 
+    class Meta:
+        managed = False
+        db_table = 'view_pcswgt_neck_seri'

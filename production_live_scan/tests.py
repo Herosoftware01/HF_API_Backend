@@ -27,7 +27,10 @@ from .views import (
     get_bundle_last_process,
     get_and_preparatory_processes,
     get_preparatory_stock_processes,
+    calculate_kgs_bundle_weight,
+    clear_neck_piping_stock,
     deduct_elastic_stock_for_bundles,
+    prepare_kgs_stock_deduction,
     GetUnitDataAPIView,
     get_winding_colours,
     get_winding_cutting_sizes,
@@ -934,6 +937,132 @@ class PreparatoryStockTests(SimpleTestCase):
         self.assertIn("Insufficient Elastic stock", result[0])
         self.assertEqual(result[1], 409)
         update_rows.assert_not_called()
+
+
+class KgsAssemblyStockTests(SimpleTestCase):
+    def test_bundle_weight_uses_piece_weight_and_piece_count(self):
+        weight = calculate_kgs_bundle_weight(
+            {"bundle_id": "bundle-1", "size": "M", "pc": 20},
+            {"m": Decimal("12.5")},
+        )
+
+        self.assertEqual(weight, Decimal("0.2500"))
+
+    def prepare_deduction(self, stock_rows):
+        bundle = {
+            "bundle_id": "bundle-1",
+            "size": "M",
+            "pc": 20,
+            "color": "Navy",
+            "lot": "8",
+        }
+        with (
+            patch(
+                "production_live_scan.views.get_kgs_pcswgt_by_size",
+                return_value={"m": Decimal("12.5")},
+            ),
+            patch(
+                "production_live_scan.views.get_neck_piping_stock_rows",
+                return_value=stock_rows,
+            ),
+        ):
+            return prepare_kgs_stock_deduction(
+                [bundle],
+                "J7123A",
+                "Pant",
+                "unit-4",
+                7,
+                "Machine-7",
+                "Folding Part",
+            )
+
+    def test_missing_kgs_stock_rejects_bundle(self):
+        deduction, error, error_status = self.prepare_deduction([])
+
+        self.assertIsNone(deduction)
+        self.assertIn("Insufficient Kgs stock", error)
+        self.assertEqual(error_status, 409)
+
+    def test_insufficient_kgs_stock_rejects_bundle(self):
+        stock = SimpleNamespace(
+            pk=11,
+            color="Navy",
+            lot_no=8,
+            stock_kg=Decimal("0.1000"),
+        )
+
+        deduction, error, error_status = self.prepare_deduction([stock])
+
+        self.assertIsNone(deduction)
+        self.assertIn("need 0.2500 kg", error)
+        self.assertEqual(error_status, 409)
+
+    def clear_stock_request(self, password):
+        return APIRequestFactory().post(
+            "/production_live_scan/clear-neck-piping-stock/",
+            {
+                "password": password,
+                "job_no": "J7123A",
+                "top_bottom": "Pant",
+                "process_des": "Assembly",
+                "unit": 4,
+                "machine_id": 7,
+                "color": "Navy",
+                "lot": "8",
+            },
+            format="json",
+        )
+
+    def test_stock_clear_rejects_an_invalid_password(self):
+        response = clear_neck_piping_stock(self.clear_stock_request("wrong"))
+
+        self.assertEqual(response.status_code, 403)
+
+    def test_stock_clear_zeroes_only_the_matching_neck_piping_rows(self):
+        stock_row = SimpleNamespace(id=11)
+        machine = SimpleNamespace(id=7, Identity="Machine-7")
+        process_dependency = SimpleNamespace(include_wgt=True, kgs_part="Folding Part")
+        with (
+            patch(
+                "production_live_scan.views.get_process_dependency",
+                return_value=process_dependency,
+            ),
+            patch(
+                "production_live_scan.views.get_unit_name_for_code",
+                return_value="unit-4",
+            ),
+            patch(
+                "production_live_scan.views.machine_details.objects.filter"
+            ) as machine_query,
+            patch(
+                "production_live_scan.views.neck_piping_stock.objects.select_for_update"
+            ) as stock_query,
+            patch(
+                "production_live_scan.views.neck_piping_stock.objects.filter"
+            ) as stock_update_query,
+            patch("production_live_scan.views.transaction.atomic", return_value=nullcontext()),
+        ):
+            machine_query.return_value.first.return_value = machine
+            stock_query.return_value.filter.return_value = [stock_row]
+            stock_update_query.return_value.update.return_value = 1
+
+            response = clear_neck_piping_stock(self.clear_stock_request("12345"))
+
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["cleared_rows"], 1)
+        stock_query.return_value.filter.assert_called_once_with(
+            job_no__iexact="J7123A",
+            topbottom__iexact="Pant",
+            color__iexact="Navy",
+            lot_no=8,
+            unit_name__iexact="unit-4",
+            machine__iexact="Machine-7",
+            machine_id=7,
+            folding_part__iexact="Folding Part",
+        )
+        stock_update_query.return_value.update.assert_called_once_with(
+            stock_kg=Decimal("0")
+        )
 
 
 class AssemblySavePreparatoryStockTests(SimpleTestCase):
@@ -2000,6 +2129,7 @@ class DependencyMutationPasswordTests(SimpleTestCase):
                     "tb_id": 3,
                     "process_id": 7,
                     "include_wgt": True,
+                    "kgs_part": "Body",
                 }],
             }),
             content_type="application/json",
@@ -2022,6 +2152,7 @@ class DependencyMutationPasswordTests(SimpleTestCase):
 
         self.assertEqual(response.status_code, 201)
         self.assertTrue(dependency_row.include_wgt)
+        self.assertEqual(dependency_row.kgs_part, "Body")
         dependency_row.save.assert_called_once()
 
     def test_save_accepts_action_password(self):

@@ -16,6 +16,7 @@ urlpatterns = [
     path('end-live_scan_data/', views.end_live_scan_data, name='end-live_scan_data'),
     path('assembly_emp/', views.assembly_emp, name='assembly_emp'),
     path('neck-rip-assembly-bundles/', views.get_neck_rip_assembly_bundles, name='neck_rip_assembly_bundles'),
+    path('clear-neck-piping-stock/', views.clear_neck_piping_stock, name='clear_neck_piping_stock'),
     path('verify-neck-rip-assembly-bundles/', views.verify_neck_rip_assembly_bundles, name='verify_neck_rip_assembly_bundles'),
     path('rope-assembly-bundles/', views.get_rope_assembly_bundles, name='rope_assembly_bundles'),
     path('scan-rope-assembly-bundle/', views.scan_rope_assembly_bundle, name='scan_rope_assembly_bundle'),

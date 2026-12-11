@@ -10,7 +10,7 @@ from django.core.exceptions import ValidationError
 from imp_reports.models import UnitBundlereport
 from bundle_tracking.models import TrsMcutstickerprod,MasUnit,MasTopbottom
 from qcapp.models import Unit,Line,machine_details,emp_allocate,Empwisesal,MachineAllocation
-from .models import Assembly_data,elastic_cut_sticker,ViewFabricfoldingRibdetails,ViewCuttingQtyDetailsLotUnit,ViewUnitFoldDeliveryDetails,ViewElasticCons,ViewCuttingQtyDetailsUnit,ViewOrdersummaryUnit,ViewCuttingQtyDetails,ViewOrdersummary,ViewAccessoryorderqtyElastic,elastic_cons,bundle_transfer,end_line_data, unit_input,ViewOrderdetails,sub_bundle_unit_transfer, Msizes,dependency,dependency_data,PreporatoryEntry,ViewRibdelPreparatory,RibdelEntry,VueCutPlnStat,Elastic_cutting_qty,Elastic_cutting_qty_details,ElasticDelivery,ElasticDeliveryDetails,ViewRibdeliveryDetails,neck_rip_data,neck_rip_stock
+from .models import Assembly_data,elastic_cut_sticker,ViewFabricfoldingRibdetails,ViewCuttingQtyDetailsLotUnit,ViewUnitFoldDeliveryDetails,ViewElasticCons,ViewCuttingQtyDetailsUnit,ViewOrdersummaryUnit,ViewCuttingQtyDetails,ViewOrdersummary,ViewAccessoryorderqtyElastic,elastic_cons,bundle_transfer,end_line_data, unit_input,ViewOrderdetails,sub_bundle_unit_transfer, Msizes,dependency,dependency_data,PreporatoryEntry,ViewRibdelPreparatory,RibdelEntry,VueCutPlnStat,Elastic_cutting_qty,Elastic_cutting_qty_details,ElasticDelivery,ElasticDeliveryDetails,ViewRibdeliveryDetails,neck_rip_data,neck_rip_stock,ViewPcswgtNeckSeri
 from django.utils.dateparse import parse_date, parse_datetime
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
@@ -1223,6 +1223,239 @@ def get_assembly_dependency_statuses(job_no, process_des, top_bottom=None):
     return statuses
 
 
+def get_process_dependency(job_no, process_des, top_bottom=None, for_update=False):
+    query = dependency.objects.filter(
+        job_no__iexact=job_no,
+        process_des__iexact=process_des,
+    )
+    if top_bottom:
+        top_bottom_filter = Q(tb_name__iexact=top_bottom)
+        if str(top_bottom).strip().isdigit():
+            top_bottom_filter |= Q(tb_id=int(str(top_bottom).strip()))
+        query = query.filter(top_bottom_filter)
+    if for_update:
+        query = query.select_for_update()
+    return query.order_by("-id").first()
+
+
+def get_kgs_pcswgt_by_size(job_no, top_bottom, kgs_part):
+    weight_by_size = {}
+    if not kgs_part:
+        return weight_by_size
+
+    rows = ViewPcswgtNeckSeri.objects.using("demo").filter(
+        jobno__iexact=job_no,
+        topbottom_des__iexact=top_bottom,
+        portion_des__iexact=kgs_part,
+    ).values("name", "pcswgt")
+    for row in rows:
+        size = str(row["name"] or "").strip().casefold()
+        if not size or size in weight_by_size:
+            continue
+        try:
+            pcswgt = Decimal(str(row["pcswgt"]))
+        except (InvalidOperation, TypeError, ValueError):
+            continue
+        if pcswgt.is_finite() and pcswgt > 0:
+            weight_by_size[size] = pcswgt
+    return weight_by_size
+
+
+def get_bundle_value(bundle, field):
+    aliases = {
+        "bundle_id": ("bundle_id", "qr"),
+        "size": ("size", "sizename"),
+        "color": ("color", "clrcomb"),
+        "lot": ("lot", "lot_no"),
+        "pc": ("pc", "pcs"),
+    }
+    keys = aliases.get(field, (field,))
+    if isinstance(bundle, dict):
+        return next((bundle[key] for key in keys if key in bundle), None)
+    return next((getattr(bundle, key) for key in keys if hasattr(bundle, key)), None)
+
+
+def calculate_kgs_bundle_weight(bundle, weight_by_size):
+    bundle_id = get_bundle_value(bundle, "bundle_id") or "unknown"
+    size = str(get_bundle_value(bundle, "size") or "").strip()
+    pcswgt = weight_by_size.get(size.casefold())
+    if pcswgt is None:
+        raise ValueError(f"PCS weight is not configured for size {size or '(blank)'} in bundle {bundle_id}.")
+
+    try:
+        pcs = Decimal(str(get_bundle_value(bundle, "pc") or "").strip())
+    except (InvalidOperation, TypeError, ValueError):
+        raise ValueError(f"Invalid piece quantity for bundle {bundle_id}.") from None
+    if not pcs.is_finite() or pcs <= 0:
+        raise ValueError(f"Invalid piece quantity for bundle {bundle_id}.")
+
+    return (pcs * pcswgt / Decimal("1000")).quantize(
+        Decimal("0.0001"),
+        rounding=ROUND_HALF_UP,
+    )
+
+
+def get_neck_piping_stock_rows(
+    job_no,
+    top_bottom,
+    unit_name,
+    machine_id,
+    machine_identity,
+    kgs_part,
+    for_update=False,
+):
+    if not all((unit_name, machine_id, machine_identity, kgs_part)):
+        return []
+    query = neck_piping_stock.objects.filter(
+        job_no__iexact=job_no,
+        topbottom__iexact=top_bottom,
+        unit_name__iexact=unit_name,
+        machine__iexact=machine_identity,
+        machine_id=machine_id,
+        folding_part__iexact=kgs_part,
+    )
+    if for_update:
+        query = query.select_for_update()
+    return list(query.order_by("id"))
+
+
+def annotate_kgs_bundle_stock(
+    bundles,
+    job_no,
+    top_bottom,
+    unit_name,
+    machine_id,
+    machine_identity,
+    kgs_part,
+):
+    weight_by_size = get_kgs_pcswgt_by_size(job_no, top_bottom, kgs_part)
+    stock_by_key = {}
+    for stock in get_neck_piping_stock_rows(
+        job_no,
+        top_bottom,
+        unit_name,
+        machine_id,
+        machine_identity,
+        kgs_part,
+    ):
+        key = (
+            str(stock.color or "").strip().casefold(),
+            int(stock.lot_no),
+        )
+        stock_by_key[key] = stock_by_key.get(key, Decimal("0")) + Decimal(
+            str(stock.stock_kg or 0)
+        )
+
+    for bundle in bundles:
+        bundle["kgs_part"] = kgs_part
+        try:
+            bundle["kgs_weight"] = str(
+                calculate_kgs_bundle_weight(bundle, weight_by_size)
+            )
+        except ValueError as error:
+            bundle["kgs_weight"] = None
+            bundle["kgs_weight_error"] = str(error)
+
+        try:
+            lot_no = int(str(get_bundle_value(bundle, "lot") or "").strip())
+        except (TypeError, ValueError):
+            lot_no = None
+        key = (
+            str(get_bundle_value(bundle, "color") or "").strip().casefold(),
+            lot_no,
+        )
+        bundle["kgs_stock_kg"] = str(stock_by_key.get(key, Decimal("0")))
+
+
+def prepare_kgs_stock_deduction(
+    bundles,
+    job_no,
+    top_bottom,
+    unit_name,
+    machine_id,
+    machine_identity,
+    kgs_part,
+):
+    if not kgs_part:
+        return None, "Kgs Allow is enabled but Kgs Part is not configured.", status.HTTP_409_CONFLICT
+    if not unit_name or not machine_id or not machine_identity:
+        return None, "Machine or unit could not be resolved for Kgs stock.", status.HTTP_400_BAD_REQUEST
+
+    weight_by_size = get_kgs_pcswgt_by_size(job_no, top_bottom, kgs_part)
+    requirements = {}
+    for bundle in bundles:
+        try:
+            weight = calculate_kgs_bundle_weight(bundle, weight_by_size)
+            lot_no = int(str(get_bundle_value(bundle, "lot") or "").strip())
+        except (TypeError, ValueError) as error:
+            return None, str(error), status.HTTP_409_CONFLICT
+
+        color = str(get_bundle_value(bundle, "color") or "").strip()
+        if not color:
+            return None, f"Color is required for Kgs stock on bundle {get_bundle_value(bundle, 'bundle_id')}.", status.HTTP_400_BAD_REQUEST
+
+        key = (color.casefold(), lot_no)
+        if key not in requirements:
+            requirements[key] = {"color": color, "lot_no": lot_no, "weight": Decimal("0")}
+        requirements[key]["weight"] += weight
+
+    stock_rows = get_neck_piping_stock_rows(
+        job_no,
+        top_bottom,
+        unit_name,
+        machine_id,
+        machine_identity,
+        kgs_part,
+        for_update=True,
+    )
+    rows_by_key = {}
+    for stock in stock_rows:
+        key = (
+            str(stock.color or "").strip().casefold(),
+            int(stock.lot_no),
+        )
+        rows_by_key.setdefault(key, []).append(stock)
+
+    for key, requirement in requirements.items():
+        available = sum(
+            (Decimal(str(row.stock_kg or 0)) for row in rows_by_key.get(key, [])),
+            Decimal("0"),
+        )
+        if available < requirement["weight"]:
+            return (
+                None,
+                (
+                    f"Insufficient Kgs stock for {requirement['color']} / lot "
+                    f"{requirement['lot_no']}: need {requirement['weight']} kg, "
+                    f"available {available} kg."
+                ),
+                status.HTTP_409_CONFLICT,
+            )
+
+    return {
+        "requirements": requirements,
+        "rows_by_key": rows_by_key,
+    }, None, None
+
+
+def apply_kgs_stock_deduction(deduction):
+    if not deduction:
+        return
+    for key, requirement in deduction["requirements"].items():
+        remaining = requirement["weight"]
+        for stock in deduction["rows_by_key"].get(key, []):
+            available = max(Decimal(str(stock.stock_kg or 0)), Decimal("0"))
+            consumed = min(available, remaining)
+            if consumed <= 0:
+                continue
+            neck_piping_stock.objects.filter(pk=stock.pk).update(
+                stock_kg=F("stock_kg") - consumed,
+            )
+            remaining -= consumed
+        if remaining > 0:
+            raise ValueError("Kgs stock changed during bundle save.")
+
+
 class GetUnitDataAPIView(APIView):
     def get(self, request):
         unit = request.query_params.get('unit')
@@ -1483,6 +1716,30 @@ class GetUnitDataAPIView(APIView):
                         row["rope_stock_qty"] = stock_by_key.get(stock_key, 0)
                         row["stock_source"] = "rope"
 
+                process_dependency = get_process_dependency(
+                    job_no, process_des, top_bottom
+                )
+                requires_kgs_stock = bool(
+                    process_dependency and process_dependency.include_wgt
+                )
+                kgs_part = (
+                    str(process_dependency.kgs_part or "").strip()
+                    if requires_kgs_stock
+                    else ""
+                )
+                if requires_kgs_stock:
+                    machine_id = request.query_params.get("machine_id")
+                    machine = machine_details.objects.filter(pk=machine_id).first()
+                    annotate_kgs_bundle_stock(
+                        results,
+                        job_no,
+                        top_bottom,
+                        get_unit_name_for_code(unit),
+                        machine.id if machine else None,
+                        machine.Identity if machine else None,
+                        kgs_part,
+                    )
+
                 return Response({
                     "status": True,
                     "data": results,
@@ -1490,6 +1747,8 @@ class GetUnitDataAPIView(APIView):
                     "requires_elastic_stock": bool(elastic_preparatory_processes),
                     "requires_neck_rip_stock": bool(neck_rip_processes),
                     "requires_rope_stock": requires_rope_stock,
+                    "requires_kgs_stock": requires_kgs_stock,
+                    "kgs_part": kgs_part,
                     "neck_rip_stock": neck_rip_stock_summary,
                 })
             else:
@@ -2036,6 +2295,7 @@ def get_neck_rip_assembly_bundles(request):
     job_no = str(request.query_params.get("job_no") or "").strip()
     top_bottom = str(request.query_params.get("top_bottom") or "").strip()
     unit_code = str(request.query_params.get("unit") or "").strip()
+    machine_id = request.query_params.get("machine_id")
     indpart = str(request.query_params.get("indpart") or "").strip()
     process_des = str(request.query_params.get("process_des") or "").strip()
 
@@ -2133,10 +2393,110 @@ def get_neck_rip_assembly_bundles(request):
             "neck_rip_stock_qty": stock_qty,
         })
 
+    process_dependency = get_process_dependency(job_no, process_des, top_bottom)
+    requires_kgs_stock = bool(
+        process_dependency and process_dependency.include_wgt
+    )
+    kgs_part = (
+        str(process_dependency.kgs_part or "").strip()
+        if requires_kgs_stock
+        else ""
+    )
+    if requires_kgs_stock:
+        machine = machine_details.objects.filter(pk=machine_id).first()
+        annotate_kgs_bundle_stock(
+            bundles,
+            job_no,
+            top_bottom,
+            unit_name,
+            machine.id if machine else None,
+            machine.Identity if machine else None,
+            kgs_part,
+        )
+
     return Response({
         "data": bundles,
         "requires_elastic_stock": False,
+        "requires_kgs_stock": requires_kgs_stock,
+        "kgs_part": kgs_part,
         "message": "Scan Neck Rip bundle QR.",
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(["POST"])
+def clear_neck_piping_stock(request):
+    if str(request.data.get("password") or "") != "12345":
+        return Response({"error": "Invalid password"}, status=status.HTTP_403_FORBIDDEN)
+
+    job_no = str(request.data.get("job_no") or "").strip()
+    top_bottom = str(request.data.get("top_bottom") or "").strip()
+    process_des = str(request.data.get("process_des") or "").strip()
+    unit_code = request.data.get("unit")
+    color = str(request.data.get("color") or "").strip()
+
+    try:
+        machine_id = int(request.data.get("machine_id"))
+        lot_no = int(request.data.get("lot"))
+    except (TypeError, ValueError):
+        return Response(
+            {"error": "Machine and lot must be valid numbers"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    if not all((job_no, top_bottom, process_des, unit_code, color)):
+        return Response(
+            {"error": "Job, top/bottom, process, unit, color and lot are required"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    process_dependency = get_process_dependency(job_no, process_des, top_bottom)
+    if not process_dependency or not process_dependency.include_wgt:
+        return Response(
+            {"error": "Kgs Allow is not enabled for this process"},
+            status=status.HTTP_409_CONFLICT,
+        )
+    kgs_part = str(process_dependency.kgs_part or "").strip()
+    if not kgs_part:
+        return Response(
+            {"error": "Kgs Part is not configured for this process"},
+            status=status.HTTP_409_CONFLICT,
+        )
+
+    unit_name = get_unit_name_for_code(unit_code)
+    machine = machine_details.objects.filter(pk=machine_id).first()
+    if not unit_name or not machine or not str(machine.Identity or "").strip():
+        return Response(
+            {"error": "Selected machine or unit could not be resolved"},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    with transaction.atomic():
+        stock_rows = list(
+            neck_piping_stock.objects.select_for_update().filter(
+                job_no__iexact=job_no,
+                topbottom__iexact=top_bottom,
+                color__iexact=color,
+                lot_no=lot_no,
+                unit_name__iexact=unit_name,
+                machine__iexact=machine.Identity,
+                machine_id=machine.id,
+                folding_part__iexact=kgs_part,
+            )
+        )
+        if not stock_rows:
+            return Response(
+                {"error": "Matching neck piping stock was not found"},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        updated_count = neck_piping_stock.objects.filter(
+            pk__in=[stock.id for stock in stock_rows]
+        ).update(stock_kg=Decimal("0"))
+
+    return Response({
+        "message": "Neck piping stock cleared successfully",
+        "cleared_rows": updated_count,
+        "stock_kg": "0.0000",
     }, status=status.HTTP_200_OK)
 
 
@@ -2311,6 +2671,7 @@ def verify_neck_rip_assembly_bundles(request):
     job_no = str(request.data.get("job_no") or "").strip()
     top_bottom = str(request.data.get("top_bottom") or "").strip()
     unit_code = str(request.data.get("unit") or "").strip()
+    machine_id = request.data.get("machine_id")
     indpart = str(request.data.get("indpart") or "").strip()
     process_des = str(request.data.get("process_des") or "").strip()
     raw_bundle_ids = request.data.get("bundle_ids")
@@ -2365,6 +2726,7 @@ def verify_neck_rip_assembly_bundles(request):
     )
 
     with transaction.atomic():
+        kgs_stock_deduction = None
         delivery_rows = list(
             ViewRibdeliveryDetails.objects.using('demo').filter(
                 job__iexact=job_no,
@@ -2390,6 +2752,33 @@ def verify_neck_rip_assembly_bundles(request):
                 {"error": "One or more Neck Rip bundles are already scanned."},
                 status=status.HTTP_409_CONFLICT,
             )
+
+        locked_dependency = get_process_dependency(
+            job_no,
+            process_des,
+            top_bottom,
+            for_update=True,
+        )
+        if locked_dependency and locked_dependency.include_wgt:
+            machine = machine_details.objects.filter(pk=machine_id).first()
+            (
+                kgs_stock_deduction,
+                kgs_stock_error,
+                kgs_stock_error_status,
+            ) = prepare_kgs_stock_deduction(
+                delivery_rows,
+                job_no,
+                top_bottom,
+                unit_name,
+                machine.id if machine else None,
+                machine.Identity if machine else None,
+                str(locked_dependency.kgs_part or "").strip(),
+            )
+            if kgs_stock_error:
+                return Response(
+                    {"error": kgs_stock_error},
+                    status=kgs_stock_error_status,
+                )
 
         totals = {}
         neck_rows = []
@@ -2470,6 +2859,7 @@ def verify_neck_rip_assembly_bundles(request):
                         )
                     stock_rows[key] = stock_row
 
+        apply_kgs_stock_deduction(kgs_stock_deduction)
         neck_rip_data.objects.bulk_create(neck_rows)
         if is_and_preparatory_assembly:
             for key, qty in totals.items():
@@ -2778,6 +3168,7 @@ class SaveAssemblyAPIView(APIView):
                 )
 
         with transaction.atomic():
+            kgs_stock_deduction = None
             already_scanned_ids = get_already_assembled_bundle_ids(
                 job_no,
                 unit,
@@ -2879,6 +3270,32 @@ class SaveAssemblyAPIView(APIView):
             for bundle_id, lot in assembly_lots.items():
                 if bundle_id not in neck_rip_qrs and str(lot or "").strip():
                     bundles_by_id[bundle_id].lot = lot
+
+            process_dependency = get_process_dependency(
+                job_no,
+                process_des,
+                selected_top_bottom,
+                for_update=True,
+            )
+            if process_dependency and process_dependency.include_wgt:
+                (
+                    kgs_stock_deduction,
+                    kgs_stock_error,
+                    kgs_stock_error_status,
+                ) = prepare_kgs_stock_deduction(
+                    [bundles_by_id[bundle_id] for bundle_id in unique_ids],
+                    job_no,
+                    selected_top_bottom,
+                    unit_obj.name,
+                    allocation.machine.id,
+                    allocation.machine.Identity,
+                    str(process_dependency.kgs_part or "").strip(),
+                )
+                if kgs_stock_error:
+                    return Response(
+                        {"error": kgs_stock_error},
+                        status=kgs_stock_error_status,
+                    )
 
             neck_stock_bundle_ids = set(neck_rip_qrs)
             if (
@@ -3006,6 +3423,8 @@ class SaveAssemblyAPIView(APIView):
                         status=stock_error_status,
                     )
 
+            apply_kgs_stock_deduction(kgs_stock_deduction)
+
             entry_date = timezone.now()
             Assembly_data.objects.bulk_create([
                 Assembly_data(
@@ -3075,8 +3494,7 @@ def get_process_details(request):
             status=400
         )
     result = []
-    has_preparatory = False
-        
+
     with connections['demo'].cursor() as cursor:
         cursor.execute(
             "EXEC sp_GetProcessDetails %s, %s",
@@ -3098,11 +3516,9 @@ def get_process_details(request):
             if trn in ('A', 'R'):
                 item['Trn'] = trn
                 result.append(item)
-                if trn == 'R':
-                    has_preparatory = True
 
         preporatory_data = []
-        if has_preparatory:
+        if result:
             cursor.execute(
                 "EXEC sp_GetRibDef %s, %s",
                 [jobno, topbottom]
@@ -3170,8 +3586,10 @@ def get_process_details(request):
                 'mc': dep.mc,
                 'Part': dep.part,
                 'include_wgt': bool(dep.include_wgt),
+                'kgs_part': dep.kgs_part,
                 'thrd': dep.thrd,
                 'preporatory_data': preporatory_data if current_trn == 'R' else [],
+                'kgs_part_options': preporatory_data,
 
                 'Trn': dep.trn or trn_map.get(
                     dep.process_id,
@@ -3227,6 +3645,7 @@ def get_process_details(request):
         job_no = item.get('Jobno')
         tb_id = item.get('TbID')
         item['preporatory_data'] = preporatory_data if item['Trn'] == 'R' else []
+        item['kgs_part_options'] = preporatory_data
         try:
             existing_dep = (
                 dependency.objects
@@ -3253,6 +3672,7 @@ def get_process_details(request):
                     existing_dep.verify
                 )
                 item['include_wgt'] = bool(existing_dep.include_wgt)
+                item['kgs_part'] = existing_dep.kgs_part
 
                 saved_children = (
                     existing_dep.data_entries
@@ -3280,6 +3700,7 @@ def get_process_details(request):
                 item['saved_or_only'] = 0
                 item['saved_verify'] = False
                 item['include_wgt'] = False
+                item['kgs_part'] = None
                 item['saved_selected_processes'] = []
                 item['saved_or_selected_processes'] = []
 
@@ -3288,6 +3709,7 @@ def get_process_details(request):
             item['saved_or_only'] = 0
             item['saved_verify'] = False
             item['include_wgt'] = False
+            item['kgs_part'] = None
             item['saved_selected_processes'] = []
             item['saved_or_selected_processes'] = []
 
@@ -3449,6 +3871,7 @@ def save_process_dependency(request):
                     dep.part = row.get('part')
                     dep.trn = row.get('trn')
                     dep.include_wgt = bool(row.get('include_wgt', False))
+                    dep.kgs_part = row.get('kgs_part') or None
                     dep.mc = row.get('mc')
                     # The procedure can return values such as "NIL", while the
                     # model stores Thread as an integer. Treat non-numeric
