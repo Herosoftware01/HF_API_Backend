@@ -523,7 +523,7 @@ class TrsGatemodule(models.Model):
         db_table = 'Trs_Gatemodule'
 
 class ViewAccinwardVerification(models.Model):
-    slno = models.BigIntegerField(db_column='SlNo', primary_key=True)  # Field name made lowercase.
+    slno = models.BigIntegerField(db_column='SNo', primary_key=True)  # Field name made lowercase.
     no = models.IntegerField()
     date = models.DateTimeField(db_column='Date')  # Field name made lowercase.
     grp = models.CharField(max_length=35)
