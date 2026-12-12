@@ -3,7 +3,8 @@ from django.http import JsonResponse
 from django.db.models import F
 from django.views.decorators.http import require_http_methods
 from django.views.decorators.csrf import csrf_exempt
-from .models import CategoryMaster, SubCategoryMaster, Details, Transfer, Investigation, Solution, Hrworkdetails
+from django.db import transaction
+from .models import CategoryMaster, SubCategoryMaster, Details, Transfer, Investigation, Solution, Hrworkdetails, next_grievance_id
 
 
 @require_http_methods(["GET", "POST"])
@@ -95,9 +96,13 @@ def grievance_api(request, grievance_id=None):
 
     if request.method == "GET":
         qs = Details.objects.select_related("subcategory")
+        emp_code = request.GET.get("emp_code")
 
         if grievance_id:
             qs = qs.filter(grievance_id=grievance_id)
+
+        if emp_code:
+            qs = qs.filter(emp_code=emp_code)
 
         data = [{
             "slno": x.slno,
@@ -108,7 +113,7 @@ def grievance_api(request, grievance_id=None):
             "voice_note": x.voice_note.url if x.voice_note else None,
             "Attachment": x.Attachment.url if x.Attachment else None,
             "anonymous": x.anonymous,
-            "emp_code": x.emp_code,
+            "emp_code": "Anonymous Employee" if x.anonymous else x.emp_code,
             "status": x.status,
             "date": x.date.strftime("%d-%m-%Y %I:%M %p")
         } for x in qs.order_by("-date")]
@@ -120,16 +125,17 @@ def grievance_api(request, grievance_id=None):
             data = request.POST
             anonymous = data.get("anonymous", "false").lower() == "true"
 
-            record = Details.objects.create(
-                grievance_id=data.get("grievance_id"),
-                subcategory_id=data.get("subcategory"),
-                role=data.get("role"),
-                description=data.get("description"),
-                voice_note=request.FILES.get("voice_note"),
-                Attachment=request.FILES.get("Attachment"),
-                anonymous=anonymous,
-                emp_code=None if anonymous else data.get("emp_code")
-            )
+            with transaction.atomic():
+                record = Details.objects.create(
+                    grievance_id=next_grievance_id(),
+                    subcategory_id=data.get("subcategory"),
+                    role=data.get("role"),
+                    description=data.get("description"),
+                    voice_note=request.FILES.get("voice_note"),
+                    Attachment=request.FILES.get("Attachment"),
+                    anonymous=anonymous,
+                    emp_code=data.get("emp_code")
+                )
 
             return JsonResponse({
                 "status": True,
@@ -158,10 +164,9 @@ def grievance_api(request, grievance_id=None):
             if "anonymous" in data:
                 record.anonymous = str(data["anonymous"]).lower() == "true"
 
-            record.emp_code = (
-                None if record.anonymous
-                else data.get("emp_code", record.emp_code)
-            )
+            record.emp_code = data.get("emp_code") or record.emp_code
+            if record.emp_code == "Anonymous Employee":
+                record.emp_code = Details.objects.get(pk=record.pk).emp_code
 
             if "voice_note" in request.FILES:
                 record.voice_note = request.FILES["voice_note"]
@@ -198,7 +203,7 @@ def EmpStaff_Api(request):
 
     if request.method == "GET":
         code = request.GET.get("code")
-        queryset = Hrworkdetails.objects.using("default").all()
+        queryset = Hrworkdetails.objects.all()
 
         if code:
             queryset = queryset.filter(code=code)

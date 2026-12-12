@@ -873,3 +873,14 @@ def AutoPayReport(request):
         data = list(queryset.values())
 
         return JsonResponse(data, safe=False)
+
+# def Order_Api(request):
+#     with connections['demo1'].cursor() as cursor:
+#         cursor.execute("EXEC usp_test")
+#         while cursor.description is None:
+#             if not cursor.nextset():
+#                 return JsonResponse([], safe=False)
+#         columns = [col[0].lower().replace(' ', '_') for col in cursor.description]
+#         print(columns)
+#         data = [dict(zip(columns, row)) for row in cursor.fetchall()]
+#     return JsonResponse(data, safe=False)

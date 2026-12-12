@@ -963,7 +963,7 @@ def Mistake_Master(request):
 
         for item in data:
             item["mist_img"] = (
-                request.build_absolute_uri("/media/" + item["mist_img"])
+                request.build_absolute_uri("/defect_images/" + item["mist_img"])
                 if item["mist_img"] else ""
             )
 

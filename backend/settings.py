@@ -115,6 +115,7 @@ INSTALLED_APPS = [
     'cutting_module',
     'Grievance',
     'cmt',
+    'GreyRollChecking',
     'production_master'
 
 ]
@@ -348,6 +349,9 @@ DC_RECEIVER_IMAGES_ROOT = r'\\10.1.21.11\d\DC_Reciver_image'
 
 ROLL_CHECKING_IMAGES_URL = '/roll_checking_images/'
 ROLL_CHECKING_IMAGES_ROOT = r'\\10.1.21.11\d\Roll_Checking_Images'
+
+CORAROLL_CHECKING_IMAGES_URL = '/coraroll_checking_images/'
+CORAROLL_CHECKING_IMAGES_ROOT = r'\\10.1.21.11\d\Coraroll_Checking_Images'
 
 DEFECT_IMAGES_URL = '/defect_images/'
 DEFECT_IMAGES_ROOT = r'\\10.1.21.11\d\Defect_Images'
