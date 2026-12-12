@@ -16,6 +16,7 @@ urlpatterns = [
     path('end-live_scan_data/', views.end_live_scan_data, name='end-live_scan_data'),
     path('assembly_emp/', views.assembly_emp, name='assembly_emp'),
     path('neck-rip-assembly-bundles/', views.get_neck_rip_assembly_bundles, name='neck_rip_assembly_bundles'),
+    path('clear-neck-piping-stock/', views.clear_neck_piping_stock, name='clear_neck_piping_stock'),
     path('verify-neck-rip-assembly-bundles/', views.verify_neck_rip_assembly_bundles, name='verify_neck_rip_assembly_bundles'),
     path('rope-assembly-bundles/', views.get_rope_assembly_bundles, name='rope_assembly_bundles'),
     path('scan-rope-assembly-bundle/', views.scan_rope_assembly_bundle, name='scan_rope_assembly_bundle'),
@@ -117,4 +118,6 @@ urlpatterns = [
     path('api/winding/folding-rolls/', views.get_rope_cutting_available_rolls, name='rope_cutting_available_rolls'),
     path('api/winding/rope-cutting/save/', views.save_rope_cutting_entry, name='save_rope_cutting_entry'),
     path('api/winding/save/', views.save_winding_entry, name='save_winding_entry'),
+    path('api/kgs-assign/bundles/', views.get_kgs_assign_bundles, name='kgs_assign_bundles'),
+    path('api/kgs-assign/save/', views.save_kgs_assign_bundles, name='save_kgs_assign_bundles'),
 ]  

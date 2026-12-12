@@ -116,6 +116,7 @@ INSTALLED_APPS = [
     'Grievance',
     'cmt',
     'GreyRollChecking',
+    'production_master'
 
 ]
 

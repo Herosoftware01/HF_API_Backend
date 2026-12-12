@@ -98,7 +98,9 @@ class dependency(models.Model):
     verify_user = models.CharField(max_length=50, blank=True, null=True)
     verify_date = models.DateTimeField(blank=True, null=True)
     part=models.CharField(max_length=50, blank=True, null=True)
-    trn = models.CharField(max_length=50, blank=True, null=True) 
+    trn = models.CharField(max_length=50, blank=True, null=True)
+    include_wgt = models.BooleanField(default=False)
+    kgs_part = models.CharField(max_length=50, blank=True, null=True)
     # assemply_scan = models.BooleanField(default=False)
 
 
@@ -489,6 +491,7 @@ class folding_data_details(models.Model):
     w_id = models.IntegerField(blank=True, null=True)
     rope_cutting = models.IntegerField(blank=True, null=True)
     sticker = models.BooleanField(default=False)
+    kgs_scan = models.BooleanField(default=False)
 
 
 class ViewCuttingQtyDetailsLotUnit(models.Model):
@@ -595,3 +598,26 @@ class rope_stock(models.Model):
     stock_qty = models.IntegerField()
     lot_no = models.IntegerField()
     unit_name = models.CharField(max_length=100)
+
+class neck_piping_stock(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50)
+    color = models.CharField(max_length=100)
+    stock_kg = models.DecimalField(max_digits=38, decimal_places=4)
+    lot_no = models.IntegerField()
+    unit_name = models.CharField(max_length=100)
+    machine = models.CharField(max_length=100)
+    machine_id = models.IntegerField()
+    folding_part = models.CharField(max_length=100, blank=True)
+
+class ViewPcswgtNeckSeri(models.Model):
+    jobno = models.CharField(db_column='Jobno', max_length=50)
+    topbottom_des = models.CharField(db_column='TopBottom_des', max_length=50, blank=True, null=True)
+    portion_des = models.CharField(db_column='Portion_des', max_length=50, blank=True, null=True) 
+    name = models.CharField(db_column='Name', max_length=35)
+    pcswgt = models.DecimalField(db_column='PCSWGT', max_digits=18, decimal_places=2)
+
+    class Meta:
+        managed = False
+        db_table = 'view_pcswgt_neck_seri'
