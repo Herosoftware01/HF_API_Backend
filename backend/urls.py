@@ -44,6 +44,7 @@ urlpatterns = [
     path('gateinward/', include('GateInward.urls')) ,
     path('finance/', include('finance.urls')) ,
     path('rollchecking/', include('RollChecking.urls')) ,
+    path('greyrollchecking/', include('GreyRollChecking.urls')) ,
     path('hr_module/', include('hr_module.urls')) ,
     path('incentive_debit/', include('incentive_debit.urls')) ,
     path('weighing/', include('weighing.urls')),
@@ -61,5 +62,6 @@ if settings.DEBUG:
     urlpatterns += static(settings.WORKENTRY_IMAGES_URL, document_root=settings.WORKENTRY_IMAGES_ROOT)
     urlpatterns += static(settings.DC_RECEIVER_IMAGES_URL, document_root=settings.DC_RECEIVER_IMAGES_ROOT)
     urlpatterns += static(settings.ROLL_CHECKING_IMAGES_URL, document_root=settings.ROLL_CHECKING_IMAGES_ROOT)
+    urlpatterns += static(settings.CORAROLL_CHECKING_IMAGES_URL, document_root=settings.CORAROLL_CHECKING_IMAGES_ROOT)
     urlpatterns += static(settings.DEFECT_IMAGES_URL, document_root=settings.DEFECT_IMAGES_ROOT)
 
