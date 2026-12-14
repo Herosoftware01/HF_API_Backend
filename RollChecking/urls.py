@@ -9,7 +9,7 @@ urlpatterns = [
     path('checking-details/', views.RollChecking_Details, name='RollCheckingDetails'),
     path('checking-image-upload/', views.RollChecking_ImageUpload, name='RollCheckingImageUpload'),
     path('checking-defect/', views.RollChecking_Defect, name='RollCheckingDefect'),
-    path('master-mistakes/', views.MasterMistakesList, name='MasterMistakesList'),
+    path('mistake-master/', views.Mistake_Master, name='MistakeMaster'),
 
     
     path('defect-category/', views.Defect_Category, name='Defect Category'),

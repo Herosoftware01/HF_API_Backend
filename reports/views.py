@@ -30,22 +30,15 @@ from .models import (
 from django.http import JsonResponse
 import os
 import json
-from django.db.models import( Q, Count, Sum, Max)
 from django.db import connections
-from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import OuterRef, Subquery
-from datetime import datetime, timedelta, date
+from datetime import datetime, date
 from django.utils import timezone
 from django.conf import settings
-from django.db.models.functions import TruncDate, TruncDay
-from dateutil.relativedelta import relativedelta
-from collections import defaultdict
 from django.views.decorators.csrf import csrf_exempt
-import calendar
-from django.core.paginator import Paginator
 from django.views.decorators.http import require_GET
-from collections import OrderedDict
 from django.forms.models import model_to_dict
+from django.db.models import F, Func, DateField
 
 # dt_timezone = timezone.make_aware(timezone.datetime(2012, 1, 1), timezone=timezone.UTC)
 
@@ -827,7 +820,6 @@ def vech_list(request):
 
         return JsonResponse(data, safe=False)
 
-from django.db.models import F, Func, DateField
 
 def AutoPayReport(request):
 
@@ -837,6 +829,7 @@ def AutoPayReport(request):
         no = request.GET.get('no')
         from_date = request.GET.get('from_date')
         to_date = request.GET.get('to_date')
+        email = request.GET.get('email')
 
         queryset = ViewPayAutoReport.objects.using('test').all()
 
@@ -847,6 +840,10 @@ def AutoPayReport(request):
         if no:
             no_list = [item.strip() for item in no.split(",") if item.strip()]
             queryset = queryset.filter(no__in=no_list)
+
+        if email:
+            email_list = [item.strip() for item in email.split(",") if item.strip()]
+            queryset = queryset.filter(email__in=email_list)
 
         if from_date or to_date:
 

@@ -211,9 +211,9 @@ def acc_inhouse_transfer(request, no=None):
     })
 
 def acc_inward_verification(request):
-    jobno = request.GET.get("jobno") 
-    supplier = request.GET.get("supplierdcno") 
-    pono = request.GET.get("pono") # Example: ?jobno=101 
+    jobno = request.GET.get("jobno")
+    supplier = request.GET.get("supplierdcno")
+    pono = request.GET.get("pono")
     billno = request.GET.get("billno")
 
     queryset = ViewAccinwardVerification.objects.using('test').all()
@@ -231,6 +231,16 @@ def acc_inward_verification(request):
         queryset = queryset.filter(billno=billno)
 
     data = list(queryset.values())
+
+    # Convert all date fields to Indian date format
+    date_fields = ["date", "podate", "billdate"]
+
+    for row in data:
+        for field in date_fields:
+            row[field] = (
+                row[field].strftime("%d-%m-%Y")
+                if row.get(field) else None
+            )
 
     return JsonResponse({
         "status": True,

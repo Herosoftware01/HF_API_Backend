@@ -98,7 +98,9 @@ class dependency(models.Model):
     verify_user = models.CharField(max_length=50, blank=True, null=True)
     verify_date = models.DateTimeField(blank=True, null=True)
     part=models.CharField(max_length=50, blank=True, null=True)
-    trn = models.CharField(max_length=50, blank=True, null=True) 
+    trn = models.CharField(max_length=50, blank=True, null=True)
+    include_wgt = models.BooleanField(default=False)
+    kgs_part = models.CharField(max_length=50, blank=True, null=True)
     # assemply_scan = models.BooleanField(default=False)
 
 
@@ -365,6 +367,18 @@ class Elastic_cutting_qty_details(models.Model):
     bdl_qty = models.CharField(max_length=50, blank=True, null=True)
     delivery = models.BooleanField(default=False)
     delivery_id = models.IntegerField(blank=True, null=True)
+    elastic_scan = models.BooleanField(default=False)
+    scan_date = models.DateTimeField(blank=True, null=True)
+
+
+class elastic_stock(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50)
+    color = models.CharField(max_length=100)
+    size = models.CharField(max_length=50)
+    stock_qty = models.IntegerField()
+    unit_name = models.CharField(max_length=100)
 
 
 class ViewOrdersummaryUnit(models.Model):
@@ -400,6 +414,7 @@ class ElasticDelivery(models.Model):
     colour = models.CharField(max_length=50)
     unit = models.CharField(max_length=100)
     delivery_date = models.DateTimeField(auto_now_add=True)
+    process = models.CharField(max_length=100)
 
 class ElasticDeliveryDetails(models.Model):
     id = models.AutoField(primary_key=True)
@@ -474,4 +489,135 @@ class folding_data_details(models.Model):
     wgt_kg = models.DecimalField(max_digits=38, decimal_places=4, blank=True, null=True)
     current_mtr = models.DecimalField(max_digits=38, decimal_places=4, blank=True, null=True)
     w_id = models.IntegerField(blank=True, null=True)
+    rope_cutting = models.IntegerField(blank=True, null=True)
+    sticker = models.BooleanField(default=False)
+    kgs_scan = models.BooleanField(default=False)
 
+
+class ViewCuttingQtyDetailsLotUnit(models.Model):
+    itemno = models.SmallIntegerField(db_column='ItemNo', blank=True, null=True)  # Field name made lowercase.
+    jobno = models.CharField(max_length=50)
+    topbottom_des = models.CharField(db_column='TopBottom_des', max_length=50, blank=True, null=True)  # Field name made lowercase.
+    comboclr = models.CharField(max_length=50, blank=True, null=True)
+    name = models.CharField(db_column='Name', max_length=35)  # Field name made lowercase.
+    noofpcs = models.IntegerField(blank=True, null=True)
+    unitname = models.CharField(db_column='UnitName', max_length=50, blank=True, null=True)  # Field name made lowercase.
+    lotno = models.CharField(db_column='LotNo', max_length=10)  # Field name made lowercase.
+
+    class Meta:
+        managed = False
+        db_table = 'view_cutting_qty_details_lot_unit'
+
+
+class Rope_cutting_data(models.Model):
+    id = models.AutoField(primary_key=True)
+    jobno = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50, blank=True, null=True)
+    unitname = models.CharField(max_length=50, blank=True, null=True)
+    date = models.DateTimeField()
+    color = models.CharField(max_length=100, blank=True, null=True)
+    folding_part = models.CharField(max_length=100, blank=True, null=True)
+    lotno = models.CharField(max_length=10, blank=True, null=True)
+    size = models.CharField(max_length=35)
+    cutting_qty = models.CharField(max_length=20, blank=True, null=True)
+    current_qty = models.CharField(max_length=20, blank=True, null=True)
+    total_roll = models.IntegerField(blank=True, null=True)
+    kgs = models.CharField(max_length=20, blank=True, null=True)
+    mtrs = models.CharField(max_length=20, blank=True, null=True)
+    process = models.CharField(max_length=100, blank=True, null=True)
+
+
+class Rope_cutting_data_details(models.Model):
+    id = models.AutoField(primary_key=True)
+    rope_cutting_data_id = models.ForeignKey(Rope_cutting_data, on_delete=models.CASCADE, related_name='details')
+    bundle_qty = models.IntegerField()
+    s_no = models.IntegerField()
+    sticker = models.BooleanField(default=False)
+    scan = models.BooleanField(default=False)
+
+class elastic_cut_sticker(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50, blank=True, null=True)
+    color = models.CharField(max_length=100, blank=True, null=True)
+    size = models.CharField(max_length=50, blank=True, null=True)
+    dc_id = models.CharField(max_length=50, blank=True, null=True)
+    pcs = models.IntegerField(blank=True, null=True)
+    print_status = models.BooleanField(default=False)
+
+    
+class ViewRibdeliveryDetails(models.Model):
+    dc = models.IntegerField()
+    unitid = models.IntegerField()
+    unitname = models.CharField(db_column='UnitName', max_length=50, blank=True, null=True)  # Field name made lowercase.
+    job = models.CharField(max_length=50)
+    topbottom_des = models.CharField(db_column='TopBottom_des', max_length=50, blank=True, null=True)  # Field name made lowercase.
+    clrcomb = models.CharField(max_length=50)
+    sizename = models.CharField(db_column='SizeName', max_length=35, blank=True, null=True)  # Field name made lowercase.
+    lot = models.CharField(max_length=50)
+    pc = models.IntegerField(blank=True, null=True)
+    qr = models.CharField(max_length=150,primary_key=True)
+    indpart = models.CharField(max_length=50)
+    process_des = models.CharField(max_length=50, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'view_ribdelivery_details'
+
+class neck_rip_data(models.Model):
+    id = models.AutoField(primary_key=True)
+    dc = models.IntegerField()
+    unitid = models.IntegerField()
+    unitname = models.CharField(max_length=50, blank=True, null=True)
+    job = models.CharField(max_length=50)
+    topbottom_des = models.CharField(max_length=50, blank=True, null=True)
+    clrcomb = models.CharField(max_length=50)
+    sizename = models.CharField(max_length=35, blank=True, null=True)
+    lot = models.CharField(max_length=50)
+    pc = models.IntegerField(blank=True, null=True)
+    qr = models.CharField(max_length=150,)
+    indpart = models.CharField(max_length=50)
+    process_des = models.CharField(max_length=50, blank=True, null=True)
+
+class neck_rip_stock(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50)
+    color = models.CharField(max_length=100)
+    size = models.CharField(max_length=50)
+    stock_qty = models.IntegerField()
+    lot_no = models.IntegerField()
+    unit_name = models.CharField(max_length=100)
+
+class rope_stock(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50)
+    color = models.CharField(max_length=100)
+    size = models.CharField(max_length=50)
+    stock_qty = models.IntegerField()
+    lot_no = models.IntegerField()
+    unit_name = models.CharField(max_length=100)
+
+class neck_piping_stock(models.Model):
+    id = models.AutoField(primary_key=True)
+    job_no = models.CharField(max_length=50)
+    topbottom = models.CharField(max_length=50)
+    color = models.CharField(max_length=100)
+    stock_kg = models.DecimalField(max_digits=38, decimal_places=4)
+    lot_no = models.IntegerField()
+    unit_name = models.CharField(max_length=100)
+    machine = models.CharField(max_length=100)
+    machine_id = models.IntegerField()
+    folding_part = models.CharField(max_length=100, blank=True)
+
+class ViewPcswgtNeckSeri(models.Model):
+    jobno = models.CharField(db_column='Jobno', max_length=50)
+    topbottom_des = models.CharField(db_column='TopBottom_des', max_length=50, blank=True, null=True)
+    portion_des = models.CharField(db_column='Portion_des', max_length=50, blank=True, null=True) 
+    name = models.CharField(db_column='Name', max_length=35)
+    pcswgt = models.DecimalField(db_column='PCSWGT', max_digits=18, decimal_places=2)
+
+    class Meta:
+        managed = False
+        db_table = 'view_pcswgt_neck_seri'
