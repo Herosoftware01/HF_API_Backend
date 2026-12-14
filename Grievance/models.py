@@ -1,4 +1,5 @@
-from django.db import models
+from django.db import models, transaction
+from datetime import date
 from django.core.files.storage import FileSystemStorage
 from django.conf import settings
 
@@ -44,7 +45,17 @@ class Details(models.Model):
     date = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
-        return self.grievance_id    
+        return self.grievance_id  
+
+class UserRole(models.Model):
+    slno = models.AutoField(primary_key=True)
+    emp_code = models.IntegerField()
+    role = models.CharField(max_length=30)
+    raisegrievance = models.BooleanField(default=True)
+    mygrievance = models.BooleanField(default=True)
+    investigation = models.BooleanField(default=False)
+    report = models.BooleanField(default=False)
+    master = models.BooleanField(default=False)
 
 class Transfer(models.Model):
     slno = models.AutoField(primary_key=True)
@@ -84,3 +95,16 @@ class Hrworkdetails(models.Model):
     class Meta:
         managed = False
         db_table = 'hrworkdetails'
+
+
+class GrievanceCounter(models.Model):
+    day = models.DateField(unique=True)
+    last_no = models.PositiveIntegerField(default=0)
+
+def next_grievance_id():
+    today = date.today()
+    with transaction.atomic():
+        counter, _ = GrievanceCounter.objects.select_for_update().get_or_create(day=today)
+        counter.last_no += 1
+        counter.save()
+    return f"GRV{today:%d%m%Y}{counter.last_no:02d}"

@@ -175,6 +175,12 @@ class DefectMaster(models.Model):
     def __str__(self):
         return f"{self.defect_code} - {self.defectname}"            
 
+
+mistake_image_storage = FileSystemStorage(
+    location=settings.DEFECT_IMAGES_ROOT,
+    base_url=settings.DEFECT_IMAGES_URL
+)
+
 class MistakeMaster(models.Model):
     id = models.AutoField(primary_key=True)
     mist_code = models.CharField(max_length=10, unique=True)
@@ -182,7 +188,7 @@ class MistakeMaster(models.Model):
     mist_eng = models.CharField(max_length=50) 
     mist_ta = models.CharField(max_length=50) 
     mist_hin = models.CharField(max_length=50)
-    mist_img = models.ImageField(upload_to='mistake_images/', blank=True, null=True)
+    mist_img = models.ImageField(upload_to='RollChecking/',storage=mistake_image_storage, blank=True, null=True)
     mist_position = models.IntegerField(blank=True, null=True)
 
     def __str__(self):
