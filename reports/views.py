@@ -30,22 +30,15 @@ from .models import (
 from django.http import JsonResponse
 import os
 import json
-from django.db.models import( Q, Count, Sum, Max)
 from django.db import connections
-from django.core.serializers.json import DjangoJSONEncoder
 from django.db.models import OuterRef, Subquery
-from datetime import datetime, timedelta, date
+from datetime import datetime, date
 from django.utils import timezone
 from django.conf import settings
-from django.db.models.functions import TruncDate, TruncDay
-from dateutil.relativedelta import relativedelta
-from collections import defaultdict
 from django.views.decorators.csrf import csrf_exempt
-import calendar
-from django.core.paginator import Paginator
 from django.views.decorators.http import require_GET
-from collections import OrderedDict
 from django.forms.models import model_to_dict
+from django.db.models import F, Func, DateField
 
 # dt_timezone = timezone.make_aware(timezone.datetime(2012, 1, 1), timezone=timezone.UTC)
 
@@ -827,7 +820,6 @@ def vech_list(request):
 
         return JsonResponse(data, safe=False)
 
-from django.db.models import F, Func, DateField
 
 def AutoPayReport(request):
 
