@@ -299,34 +299,17 @@ class ViewAccpopending(models.Model):
         managed = False
         db_table = 'view_accpopending'
 
-class PrnDetails(models.Model):
-    jobno = models.CharField(db_column='JobNo', max_length=50,primary_key=True)
-    buyerid= models.CharField(db_column='buyerid', max_length=750, blank=True, null=True)
-    buyer = models.CharField(db_column='Buyer', max_length=15, blank=True, null=True)
-    production_unit = models.CharField(db_column='Production_unit', max_length=35, blank=True, null=True)
-    merch = models.CharField(max_length=35, blank=True, null=True)
-    printing_r = models.CharField(db_column='Printing_R', max_length=750, blank=True, null=True)
-    number_03_emb = models.CharField(db_column='03_Emb', max_length=750, blank=True, null=True)
-    hex = models.CharField(max_length=15, blank=True, null=True)
-    print_ty = models.CharField(db_column='Print_Ty', max_length=25)
-    print_des = models.CharField(db_column='Print_des', max_length=70)
-    part = models.CharField(max_length=50)
-    print_img = models.CharField(max_length=1550, blank=True, null=True)
-    scr1 = models.CharField(db_column='SCR1', max_length=150, blank=True, null=True)
-    scr2 = models.CharField(db_column='SCR2', max_length=150, blank=True, null=True)
-    prnmeaimg = models.CharField(max_length=250)
-    clrcomb = models.CharField(max_length=100, blank=True, null=True)
-    noclr = models.IntegerField(blank=True, null=True)
-    in_out = models.CharField(max_length=15, blank=True, null=True)
-    sup = models.CharField(max_length=50, blank=True, null=True)
-    clr = models.CharField(max_length=8000, blank=True, null=True)
-    mpic = models.CharField(max_length=1550, blank=True, null=True)
-    ordimg = models.CharField(max_length=511, blank=True, null=True)
-    tbimg = models.CharField(max_length=1550, blank=True, null=True)
-    indpart = models.CharField(db_column='Indpart', max_length=250)
-    groundclr = models.CharField(max_length=50, blank=True, null=True)
-    slno = models.BigIntegerField(blank=True, null=True)
+class OrderImages(models.Model):
+    jobno = models.CharField(max_length=50, primary_key=True)
+    part = models.CharField(max_length=70, blank=True, null=True)
+    clr = models.CharField(max_length=70, blank=True, null=True)
+    topbot_img = models.CharField(max_length=1550, blank=True, null=True)
+    mes_img = models.CharField(max_length=1550, blank=True, null=True)
+    set_img = models.CharField(max_length=1550, blank=True, null=True)
+    aop_img = models.CharField(max_length=1550, blank=True, null=True)
+    prn_img = models.CharField(max_length=250)
+    plt_img = models.CharField(max_length=250)
 
     class Meta:
         managed = False
-        db_table = 'prn_details'
+        db_table = 'Order_Images'
