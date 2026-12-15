@@ -8,7 +8,7 @@ from django.http import JsonResponse
 from rest_framework import status
 from rest_framework import viewsets
 from .models import GridSetting,DiWasg,DiWasg_img,TrsMaildtls, SyncfushionKanban, SyncfusionGantt, BlockEditor, FashionrResult, ViewAccinwpend
-from .models import ViewAccessoryDel, TmpQms, ViewCutBalpend, ViewAccpopending, PrnDetails
+from .models import ViewAccessoryDel, TmpQms, ViewCutBalpend, ViewAccpopending, OrderImages
 from .serializers import GridSettingSerializer,TrsMaildtlsSerializer
 from rest_framework.permissions import IsAuthenticated  # optional
 import json
@@ -919,12 +919,19 @@ def AccPoPend(request):
     return JsonResponse(data, safe=False)
 
 from collections import OrderedDict
-def ord_prn(request):
-    queryset = list(PrnDetails.objects.using('demo1').values())
+def Order_Images(request):
+    queryset = list(
+        OrderImages.objects.using('main').values(
+            'jobno','part','clr', 'aop_img', 'prn_img', 'plt_img',
+            'topbot_img', 'mes_img', 'set_img'
+        )
+    )
 
-    image_fields = ['print_img', 'prnmeaimg', 'mpic', 'ordimg', 'tbimg']
-
-    group_fields = ['jobno', 'clrcomb']
+    image_fields = [
+        'topbot_img', 'mes_img', 'set_img', 'aop_img',
+        'prn_img', 'plt_img'
+    ]
+    group_fields = ['jobno']
 
     grouped_data = OrderedDict()
 
@@ -937,12 +944,7 @@ def ord_prn(request):
             for field in image_fields:
                 grouped_data[key][field] = []
 
-            grouped_data[key]['slnos'] = []
-
         group = grouped_data[key]
-
-        if obj.get('slno') is not None:
-            group['slnos'].append(obj['slno'])
 
         for field in image_fields:
             raw_path = obj.get(field)
