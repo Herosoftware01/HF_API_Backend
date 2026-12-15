@@ -920,16 +920,11 @@ def AccPoPend(request):
 
 from collections import OrderedDict
 def Order_Images(request):
-    queryset = list(
-        OrderImages.objects.using('main').values(
-            'jobno','part','clr', 'aop_img', 'prn_img', 'plt_img',
-            'topbot_img', 'mes_img', 'set_img'
-        )
-    )
+    queryset = list(OrderImages.objects.using('main').all().values())
 
     image_fields = [
         'topbot_img', 'mes_img', 'set_img', 'aop_img',
-        'prn_img', 'plt_img'
+        'prn_img', 'plt_img', 'tb_img'
     ]
     group_fields = ['jobno']
 
