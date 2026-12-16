@@ -12,4 +12,9 @@ urlpatterns = [
     path('styles/', views.style_list, name='style_list'),
 
     path('styles/<int:pk>/', views.style_detail, name='style_detail'),
+
+    path('production_category/', views.production_category_list, name='production_category_list'),
+
+    path('process/', views.process_list, name='process_list'),
+    path('process/<int:pk>/', views.process_detail, name='process_detail'),
 ]

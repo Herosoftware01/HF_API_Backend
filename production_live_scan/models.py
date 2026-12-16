@@ -469,7 +469,7 @@ class folding_data (models.Model):
     color = models.CharField(max_length=100, blank=True, null=True)
     folding_part = models.CharField(max_length=100, blank=True, null=True)
     lotno = models.CharField(max_length=10)
-    size = models.CharField(max_length=35)
+    size = models.CharField(max_length=35, blank=True, null=True)
     req_mtr = models.DecimalField(max_digits=38, decimal_places=4, blank=True, null=True)
     req_kg = models.DecimalField(max_digits=38, decimal_places=4, blank=True, null=True)
     fabclr = models.CharField(max_length=50, blank=True, null=True)

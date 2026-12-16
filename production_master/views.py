@@ -7,7 +7,7 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework import status
 from .serializers import StyleSerializer, TopBottomSerializer
-from .models import Mas_TopBottom,MasCat,MasStyle
+from .models import Mas_TopBottom,MasCat,MasStyle,MasCategory,ProcessMaster,ProcessMasterdata
 
 
 
@@ -226,3 +226,150 @@ def style_detail(request, pk):
             {'message': 'Style deleted successfully'},
             status=status.HTTP_200_OK
         )
+
+
+# GET - Production Category dropdown (Mas_Category in "main" database)
+@api_view(['GET'])
+def production_category_list(request):
+    data = list(
+        MasCategory.objects.using("main")
+        .exclude(category__isnull=True)
+        .exclude(category="")
+        .order_by('category')
+        .values('cat_id', 'category', 'act')
+    )
+    return Response(data)
+
+
+
+PROCESS_MASTER_FIELDS = (
+    'id', 'processname', 'processtype', 'machine_type', 'thread', 'partname',
+    'style', 'category', 'normal', 'yd', 'sf', 'created_at',
+)
+PROCESS_LINE_FIELDS = ('id', 'process_description', 'n_sam', 'n_cm', 'yd_sam', 'yd_cm', 'sf_sam', 'sf_cm')
+
+
+# GET  - list of saved processes (for the "Open" popup)
+# POST - save (see process_save)
+@api_view(['GET', 'POST'])
+def process_list(request):
+    if request.method == 'POST':
+        return process_save(request)
+
+    from django.db.models import Count
+    data = list(
+        ProcessMaster.objects
+        .annotate(line_count=Count('processmasterdata'))
+        .order_by('-id')
+        .values(*PROCESS_MASTER_FIELDS, 'line_count')
+    )
+    return Response(data)
+
+
+# GET - one process with its lines (to load into the page for editing)
+@api_view(['GET'])
+def process_detail(request, pk):
+    master = ProcessMaster.objects.filter(id=pk).values(*PROCESS_MASTER_FIELDS).first()
+    if not master:
+        return Response({'error': 'Process not found'}, status=status.HTTP_404_NOT_FOUND)
+    master['lines'] = list(
+        ProcessMasterdata.objects.filter(master_id_id=pk).order_by('id').values(*PROCESS_LINE_FIELDS)
+    )
+    return Response(master)
+
+
+# SAVE - Process Master (header -> Process_Master, lines -> Process_Masterdata)
+# "id" given (opened for edit) -> that record is updated; otherwise same process name -> updated;
+# else a new record is created. Lines of an updated record are replaced.
+def process_save(request):
+    from decimal import Decimal, InvalidOperation
+    from django.db import transaction
+
+    body = request.data
+
+    def text(key):
+        return str(body.get(key) or '').strip()
+
+    def dec(v):
+        try:
+            return None if v in (None, '') else Decimal(str(v)).quantize(Decimal('0.01'))
+        except InvalidOperation:
+            return None
+
+    def num(v):
+        try:
+            return None if v in (None, '') else int(round(float(v)))
+        except (TypeError, ValueError):
+            return None
+
+    header = {
+        'processname': text('processname'),
+        'processtype': text('processtype'),
+        'machine_type': text('machine_type'),
+        'thread': text('thread'),
+        'partname': text('partname'),
+        'style': text('style'),
+        'category': text('category'),
+    }
+
+    missing = [k for k, v in header.items() if not v]
+    if missing:
+        return Response({'error': f"Required: {', '.join(missing)}"}, status=status.HTTP_400_BAD_REQUEST)
+    too_long = [k for k, v in header.items() if len(v) > 100]
+    if too_long:
+        return Response({'error': f"Max 100 characters: {', '.join(too_long)}"}, status=status.HTTP_400_BAD_REQUEST)
+
+    yd = bool(body.get('yd'))
+    sf = bool(body.get('sf'))
+
+    lines = body.get('lines') or []
+    if not lines:
+        return Response({'error': 'No process lines to save'}, status=status.HTTP_400_BAD_REQUEST)
+    for ln in lines:
+        d = str(ln.get('process_description') or '').strip()
+        if not d or len(d) > 100:
+            return Response({'error': f"Invalid process description (max 100 characters): {d}"},
+                            status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        edit_id = body.get('id')
+        if edit_id:
+            master = ProcessMaster.objects.filter(id=edit_id).first()
+            if master is None:
+                return Response({'error': 'Process to update was not found'}, status=status.HTTP_404_NOT_FOUND)
+        else:
+            master = ProcessMaster.objects.filter(processname=header['processname']).first()
+        # another record already uses this process name
+        if ProcessMaster.objects.filter(processname=header['processname']).exclude(id=getattr(master, 'id', None)).exists():
+            return Response({'error': 'Process name already exists'}, status=status.HTTP_400_BAD_REQUEST)
+        created = master is None
+        if created:
+            master = ProcessMaster(created_at=timezone.now())
+        for k, v in header.items():
+            setattr(master, k, v)
+        master.normal = True
+        master.yd = yd
+        master.sf = sf
+        master.save()
+
+        ProcessMasterdata.objects.filter(master_id=master).delete()
+        ProcessMasterdata.objects.bulk_create([
+            ProcessMasterdata(
+                master_id=master,
+                process_description=str(ln.get('process_description')).strip(),
+                n_sam=dec(ln.get('n_sam')),
+                n_cm=num(ln.get('n_cm')),
+                yd_sam=dec(ln.get('yd_sam')) if yd else None,
+                yd_cm=num(ln.get('yd_cm')) if yd else None,
+                sf_sam=dec(ln.get('sf_sam')) if sf else None,
+                sf_cm=num(ln.get('sf_cm')) if sf else None,
+            )
+            for ln in lines
+        ])
+
+    data = list(ProcessMasterdata.objects.filter(master_id=master).order_by('id').values(*PROCESS_LINE_FIELDS))
+    return Response({
+        'message': 'Created Successfully' if created else 'Updated Successfully',
+        'id': master.id,
+        'lines': data,
+    }, status=status.HTTP_201_CREATED if created else status.HTTP_200_OK)
