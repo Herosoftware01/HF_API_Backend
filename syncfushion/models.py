@@ -298,3 +298,21 @@ class ViewAccpopending(models.Model):
     class Meta:
         managed = False
         db_table = 'view_accpopending'
+
+class OrderImages(models.Model):
+    jobno = models.CharField(max_length=50, primary_key=True)
+    part = models.CharField(max_length=70, blank=True, null=True)
+    clr = models.CharField(max_length=70, blank=True, null=True)
+    c1_rgb = models.CharField(max_length=15, blank=True, null=True)
+    c2_rgb = models.CharField(max_length=15, blank=True, null=True)
+    tb_img = models.CharField(max_length=1550, blank=True, null=True)
+    topbot_img = models.CharField(max_length=1550, blank=True, null=True)
+    mes_img = models.CharField(max_length=1550, blank=True, null=True)
+    set_img = models.CharField(max_length=1550, blank=True, null=True)
+    aop_img = models.CharField(max_length=1550, blank=True, null=True)
+    prn_img = models.CharField(max_length=250)
+    plt_img = models.CharField(max_length=250)
+
+    class Meta:
+        managed = False
+        db_table = 'Order_Images'

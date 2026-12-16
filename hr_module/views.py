@@ -22,10 +22,12 @@ from .models import (
     Timecard,
     ViewActshift,
     ViewEmployeePayslipDetails,
+
 )
 from django.http import JsonResponse
 import os
 import json
+from django.db.models.functions import Lower
 from django.db.models import (
     Q,
     Count,
@@ -774,6 +776,8 @@ def emp_payslip(request):
         Q(yr=start_year, mon__gte=4) | Q(yr=end_year, mon__lte=3)
     )
 
+    
+
     # 3. GENERATE FILTER OPTIONS FROM BACKEND
     # Get distinct companies
     distinct_companies = list(base_queryset.values_list("company", flat=True).distinct())
@@ -803,11 +807,13 @@ def emp_payslip(request):
 
     # 6. FETCH DATA ONLY IF FILTERS ARE APPLIED
     if not filters:
-        # Initial load: Do not fetch all records. Just send options.
         data = []
     else:
-        # Filter applied: Fetch specific data.
-        filtered_queryset = base_queryset.filter(**filters)
+        filtered_queryset = (
+            base_queryset
+            .filter(**filters)
+            .order_by(Lower("name"))
+        )
         data = list(filtered_queryset.values())
 
     return JsonResponse(
