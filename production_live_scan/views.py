@@ -7104,7 +7104,8 @@ def save_winding_entry(request):
         folding_part = text_value(data.get('foldingParts'), 'Folding Part', 100)
         fabclr = text_value(data.get('fabricColour'), 'Fabric Colour', 50)
         lotno = text_value(data.get('lotNo'), 'Lot No', 10, required=True)
-        size = text_value(data.get('size'), 'Size', 35, required=True)
+        # Size is optional; column is NOT NULL, so store '' when there is no size
+        size = text_value(data.get('size'), 'Size', 35) or ''
         req_kg = decimal_value(data.get('reqKg'), 'Required Kg')
         req_mtr = decimal_value(data.get('reqMtr'), 'Required Mtr')
         prev_kg = decimal_value(data.get('prevKg'), 'Previous Kg')
