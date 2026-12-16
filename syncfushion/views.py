@@ -926,6 +926,7 @@ def Order_Images(request):
         'topbot_img', 'mes_img', 'set_img', 'aop_img',
         'prn_img', 'plt_img', 'tb_img'
     ]
+    
     group_fields = ['jobno']
 
     grouped_data = OrderedDict()
@@ -936,11 +937,22 @@ def Order_Images(request):
         if key not in grouped_data:
             grouped_data[key] = obj.copy()
 
+            # Initialize image fields
             for field in image_fields:
                 grouped_data[key][field] = []
 
+            # Initialize RGB fields
+            grouped_data[key]['print_rgb'] = []
+            grouped_data[key]['fabric_rgb'] = []
+
+            # Remove original RGB fields
+            grouped_data[key].pop('c1_rgb', None)
+            grouped_data[key].pop('c2_rgb', None)
+            grouped_data[key].pop('rgb', None)
+
         group = grouped_data[key]
 
+        # Image aggregation
         for field in image_fields:
             raw_path = obj.get(field)
 
@@ -950,6 +962,19 @@ def Order_Images(request):
 
                 if image_url not in group[field]:
                     group[field].append(image_url)
+
+        # Print RGB: c1_rgb + c2_rgb
+        for field in ['c1_rgb', 'c2_rgb']:
+            rgb_value = obj.get(field)
+
+            if rgb_value and rgb_value not in group['print_rgb']:
+                group['print_rgb'].append(rgb_value)
+
+        # Fabric RGB: existing rgb field
+        rgb_value = obj.get('rgb')
+
+        if rgb_value and rgb_value not in group['fabric_rgb']:
+            group['fabric_rgb'].append(rgb_value)
 
     data = list(grouped_data.values())
 
