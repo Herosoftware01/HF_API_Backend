@@ -1476,49 +1476,52 @@ def verification_table(request):
         user_id=request.user.id
     ).first()
 
-    show_verify1 = permission.verify1 if permission else False
-    show_verify2 = permission.verify2 if permission else False
-    view_rows = ViewAccinwardVerification.objects.using('test').values(
-        "slno", "date", "record_pk", "name", "supplierdcno", "pono",
-        "jobno", "items", "clr_siz", "quantity", "uom", "bill_rate",
-        "gst", "billno", "billdate"
-    )
-    # The source view's record_pk is the verification business key.
-    rows_with_keys = [(row, row["record_pk"]) for row in view_rows]
-    record_keys = [record_key for _, record_key in rows_with_keys]
+    show_verify1 = bool(permission.verify1) if permission else False
+    show_verify2 = bool(permission.verify2) if permission else False
+
+    pono = (request.GET.get("pono") or "").strip()
+    jobno = (request.GET.get("jobno") or "").strip()
+
+    # Never dump all 4,853 rows when nothing is selected
+    if not pono and not jobno:
+        return Response({
+            "user": {"id": request.user.id, "username": request.user.username},
+            "permissions": {"verify1": show_verify1, "verify2": show_verify2},
+            "data": [],
+        })
+
+    queryset = ViewAccinwardVerification.objects.using("test").all()
+    if pono:
+        queryset = queryset.filter(pono=pono)
+    if jobno:
+        queryset = queryset.filter(jobno=jobno)
+
+    view_rows = list(queryset.values("slno", "record_pk"))
+    record_keys = [row["record_pk"] for row in view_rows if row.get("record_pk")]
+
     verification_by_key = {
         item.pk_name: item
         for item in Accessory_Verification.objects.filter(pk_name__in=record_keys)
     }
 
     data = []
-    for row, record_key in rows_with_keys:
+    for row in view_rows:
+        record_key = row["record_pk"]
         verify = verification_by_key.get(record_key)
         data.append({
             "pk": record_key,
             "slno": row["slno"],
-            "date": row["date"].strftime("%d-%m-%Y") if row["date"] else "",
-            "supplier": row["name"],
-            "supplierdcno": row["supplierdcno"],
-            "pono": row["pono"],
-            "jobno": row["jobno"],
-            "item": row["items"],
-            "clr_siz": row["clr_siz"],
-            "qty": float(row["quantity"]) if row["quantity"] is not None else 0,
-            "uom": row["uom"],
-            "bill_rate": float(row["bill_rate"]) if row["bill_rate"] is not None else None,
-            "gst": row["gst"],
-            "billno": row["billno"],
-            "billdate": row["billdate"].strftime("%d-%m-%Y") if row["billdate"] else "",
-            "verify1_status": verify.verify1 if verify else False,
-            "verify2_status": verify.verify2 if verify else False,
+            "verify1_status": bool(verify.verify1) if verify else False,
+            "verify2_status": bool(verify.verify2) if verify else False,
             "verify1_date": (
                 verify.verify1_date.strftime("%d-%m-%Y %I:%M %p")
-                if verify and verify.verify1_date else ""
+                if verify and verify.verify1_date
+                else ""
             ),
             "verify2_date": (
                 verify.verify2_date.strftime("%d-%m-%Y %I:%M %p")
-                if verify and verify.verify2_date else ""
+                if verify and verify.verify2_date
+                else ""
             ),
         })
 
@@ -1527,7 +1530,6 @@ def verification_table(request):
         "permissions": {"verify1": show_verify1, "verify2": show_verify2},
         "data": data,
     })
-
 
 # -------------------------
 # Verify

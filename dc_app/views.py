@@ -210,46 +210,6 @@ def acc_inhouse_transfer(request, no=None):
         "data": data,
     })
 
-def acc_inward_verification(request):
-    jobno = request.GET.get("jobno")
-    supplier = request.GET.get("supplierdcno")
-    pono = request.GET.get("pono")
-    billno = request.GET.get("billno")
-
-    queryset = ViewAccinwardVerification.objects.using('test').all()
-
-    if jobno:
-        queryset = queryset.filter(jobno=jobno)
-
-    if supplier:
-        queryset = queryset.filter(supplierdcno=supplier)
-
-    if pono:
-        queryset = queryset.filter(pono=pono)
-
-    if billno:
-        queryset = queryset.filter(billno=billno)
-
-    data = list(queryset.values())
-
-    # Convert all date fields to Indian date format
-    date_fields = ["date", "podate", "billdate"]
-
-    for row in data:
-        for field in date_fields:
-            row[field] = (
-                row[field].strftime("%d-%m-%Y")
-                if row.get(field) else None
-            )
-
-    return JsonResponse({
-        "status": True,
-        "message": "Success",
-        "count": len(data),
-        "data": data
-    })
-
-
 def fabric_process_delivery(request, no=None):
     # Accept from URL param or either query param ('no' or 'dcno')
     selected_no = (
@@ -1898,13 +1858,105 @@ def dc_inch_verify_module_pre_api(request, id=None):
         }, status=405)
 
 
+def acc_inward_verification(request):
+    jobno = (request.GET.get("jobno") or "").strip()
+    supplier = (request.GET.get("supplierdcno") or "").strip()
+    supplier_name = (request.GET.get("name") or "").strip()
+    pono = (request.GET.get("pono") or "").strip()
+    billno = (request.GET.get("billno") or "").strip()
+
+    queryset = ViewAccinwardVerification.objects.using("test").all()
+
+    # 1. DETAIL MODE: when any filter is passed, return full rows for that selection
+    if jobno or supplier or supplier_name or pono or billno:
+        if supplier_name:
+            queryset = queryset.filter(name=supplier_name)
+        if jobno:
+            queryset = queryset.filter(jobno=jobno)
+        if supplier:
+            queryset = queryset.filter(supplierdcno=supplier)
+        if pono:
+            queryset = queryset.filter(pono=pono)
+        if billno:
+            queryset = queryset.filter(billno=billno)
+
+        data = list(queryset.values())
+
+        date_fields = ["date", "podate", "billdate"]
+        for row in data:
+            for field in date_fields:
+                row[field] = (
+                    row[field].strftime("%d-%m-%Y")
+                    if row.get(field) and hasattr(row[field], "strftime")
+                    else row.get(field)
+                )
+
+        return JsonResponse({
+            "status": True,
+            "message": "Success",
+            "count": len(data),
+            "data": data,
+        })
+
+    # 2. OPTIONS MODE (initial page load): return ONLY lightweight distinct PO options
+    model_fields = {f.name for f in ViewAccinwardVerification._meta.get_fields()}
+    option_fields = [
+        f for f in ("name", "pono", "jobno", "podate", "date", "poyear", "POyear")
+        if f in model_fields
+    ]
+
+    po_options = queryset.values(*option_fields).distinct().order_by("-pono")
+
+    data = []
+    seen = set()
+    for opt in po_options:
+        name = str(opt.get("name") or "").strip()
+        po_val = str(opt.get("pono") or "").strip()
+        job_val = str(opt.get("jobno") or "").strip()
+        key = (name, po_val, job_val)
+        if key in seen:
+            continue
+        seen.add(key)
+
+        raw_date = opt.get("podate") or opt.get("date")
+        date_str = (
+            raw_date.strftime("%d-%m-%Y")
+            if hasattr(raw_date, "strftime")
+            else (raw_date or "-")
+        )
+        poyear_val = str(opt.get("poyear") or opt.get("POyear") or "").strip()
+
+        data.append({
+            "name": name,
+            "pono": po_val,
+            "jobno": job_val,
+            "podate": date_str,
+            "poyear": poyear_val,
+        })
+
+    return JsonResponse({
+        "status": True,
+        "message": "Success",
+        "count": len(data),
+        "data": data,
+    })
+
 def acc_bill(request):
-
     try:
-        bill_no = (request.GET.get('BillNo') or '').strip()
-        po_no = (request.GET.get('PONo') or '').strip()
+        bill_no = (request.GET.get("BillNo") or "").strip()
+        po_no = (request.GET.get("PONo") or "").strip()
+        po_year = (request.GET.get("poyear") or "").strip()
+        company_id = (request.GET.get("pocompanyid") or "").strip()
 
-        queryset = ViewAccBillDetails.objects.using('test').all()
+        # Prevent full table dump on empty request
+        if not bill_no and not po_no:
+            return JsonResponse({
+                "status": "success",
+                "count": 0,
+                "data": [],
+            }, safe=False)
+
+        queryset = ViewAccBillDetails.objects.using("test").all()
 
         if bill_no:
             queryset = queryset.filter(billno__icontains=bill_no)
@@ -1912,37 +1964,41 @@ def acc_bill(request):
         if po_no:
             if not po_no.isdigit():
                 return JsonResponse({
-                    'status': 'error',
-                    'message': 'Invalid PONo. Must be a number.'
+                    "status": "error",
+                    "message": "Invalid PONo. Must be a number.",
                 }, status=400)
-
             queryset = queryset.filter(pono=int(po_no))
+
+        if po_year:
+            queryset = queryset.filter(poyear=po_year)
+
+        if company_id and company_id.isdigit():
+            queryset = queryset.filter(pocompanyid=int(company_id))
 
         data = list(
             queryset.values(
-                'slno',
-                'name',
-                'pono',
-                'pocompanyid',
-                'poyear',
-                'billno',
-                'billdate',
-                'gst',
-                'bpquantity',
-                'billrate',
-                'billvalue'
+                "slno",
+                "name",
+                "pono",
+                "pocompanyid",
+                "poyear",
+                "billno",
+                "billdate",
+                "gst",
+                "bpquantity",
+                "billrate",
+                "billvalue",
             )
         )
 
         return JsonResponse({
-            'status': 'success',
-            'count': len(data),
-            'data': data
+            "status": "success",
+            "count": len(data),
+            "data": data,
         }, safe=False)
 
     except Exception as e:
         return JsonResponse({
-            'status': 'error',
-            'message': str(e)
+            "status": "error",
+            "message": str(e),
         }, status=500)
-    
