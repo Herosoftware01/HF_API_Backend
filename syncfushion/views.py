@@ -8,7 +8,7 @@ from django.http import JsonResponse
 from rest_framework import status
 from rest_framework import viewsets
 from .models import GridSetting,DiWasg,DiWasg_img,TrsMaildtls, SyncfushionKanban, SyncfusionGantt, BlockEditor, FashionrResult, ViewAccinwpend
-from .models import ViewAccessoryDel, TmpQms, ViewCutBalpend, ViewAccpopending
+from .models import ViewAccessoryDel, TmpQms, ViewCutBalpend, ViewAccpopending, OrderImages
 from .serializers import GridSettingSerializer,TrsMaildtlsSerializer
 from rest_framework.permissions import IsAuthenticated  # optional
 import json
@@ -918,3 +918,39 @@ def AccPoPend(request):
    
     return JsonResponse(data, safe=False)
 
+from collections import OrderedDict
+def Order_Images(request):
+    queryset = list(OrderImages.objects.using('main').all().values())
+
+    image_fields = [
+        'topbot_img', 'mes_img', 'set_img', 'aop_img',
+        'prn_img', 'plt_img', 'tb_img'
+    ]
+    group_fields = ['jobno']
+
+    grouped_data = OrderedDict()
+
+    for obj in queryset:
+        key = tuple(obj.get(field) for field in group_fields)
+
+        if key not in grouped_data:
+            grouped_data[key] = obj.copy()
+
+            for field in image_fields:
+                grouped_data[key][field] = []
+
+        group = grouped_data[key]
+
+        for field in image_fields:
+            raw_path = obj.get(field)
+
+            if raw_path:
+                filename = raw_path.replace('\\', '/').split('/')[-1]
+                image_url = f"https://app.herofashion.com/order_image/{filename}"
+
+                if image_url not in group[field]:
+                    group[field].append(image_url)
+
+    data = list(grouped_data.values())
+
+    return JsonResponse(data, safe=False)

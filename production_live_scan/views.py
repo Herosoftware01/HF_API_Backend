@@ -1,5 +1,5 @@
 from django.shortcuts import render
-from datetime import datetime, date
+from datetime import datetime, date, timedelta, time as dt_time
 from django.http import JsonResponse
 from django.views.decorators.http import require_GET
 from rest_framework.views import APIView
@@ -2032,8 +2032,38 @@ class GetUnitAssemply(APIView):
         line = request.query_params.get('line')
         selected_date = request.query_params.get('date')
         all_dates = request.query_params.get('all_dates', '').lower() == 'true'
+        shift = (request.query_params.get('shift') or '').strip().lower()
 
-        if all_dates:
+        if shift in ('day', 'night'):
+            # Day shift  : D 08:00   -> D 20:48
+            # Night shift: D 20:48   -> D+1 08:00 (crosses midnight)
+            shift_start = dt_time(8, 0)
+            night_start = dt_time(20, 48)
+            data = Assembly_data.objects.filter(unit=unit, scan=False)
+
+            if all_dates:
+                day_q = Q(date__time__gte=shift_start, date__time__lt=night_start)
+                data = data.filter(day_q) if shift == 'day' else data.exclude(day_q)
+            else:
+                if selected_date:
+                    shift_date = datetime.strptime(selected_date, '%Y-%m-%d').date()
+                else:
+                    now = datetime.now()
+                    shift_date = now.date()
+                    # Before 8 AM the running night shift started yesterday
+                    if shift == 'night' and now.time() < shift_start:
+                        shift_date -= timedelta(days=1)
+
+                if shift == 'day':
+                    start = datetime.combine(shift_date, shift_start)
+                    end = datetime.combine(shift_date, night_start)
+                else:
+                    start = datetime.combine(shift_date, night_start)
+                    end = datetime.combine(shift_date + timedelta(days=1), shift_start)
+                data = data.filter(date__gte=start, date__lt=end)
+
+            data = data.order_by('-date')
+        elif all_dates:
             data = Assembly_data.objects.filter(
                 unit=unit,scan=False
             ).order_by('-date')
@@ -2052,8 +2082,47 @@ class GetUnitAssemply(APIView):
             ).order_by('-date')
 
         results = list(data.values(
-            'bundle_id', 'bdl_no', 'job_no', 'seq', 'pc', 'color', 'date','tb_name',
+            'id', 'bundle_id', 'bdl_no', 'job_no', 'seq', 'pc', 'color', 'date', 'tb_name',
+            'emp_id', 'size', 'lot', 'line', 'entry_mode', 'allocate_id',
         ))
+
+        # Employee allocation (assembly_data.allocate_id -> emp_allocate.id)
+        allocate_ids = {row['allocate_id'] for row in results if row.get('allocate_id')}
+        allocation_dict = {
+            alloc['id']: alloc
+            for alloc in emp_allocate.objects.filter(id__in=allocate_ids).values('id', 'emp_code', 'date')
+        } if allocate_ids else {}
+
+        # Attach employee names for the hourly production table
+        emp_codes = {
+            int(code)
+            for code in (
+                [str(row.get('emp_id') or '').strip() for row in results]
+                + [str(alloc['emp_code'] or '').strip() for alloc in allocation_dict.values()]
+            )
+            if code.isdigit()
+        }
+        emp_name_dict = {}
+        if emp_codes:
+            try:
+                emp_name_dict = {
+                    str(emp['code']): emp['name']
+                    for emp in Empwisesal.objects.using('main').filter(
+                        code__in=emp_codes
+                    ).values('code', 'name')
+                }
+            except Exception as e:
+                print(f"Unable to load employee names: {e}")
+
+        for row in results:
+            row['emp_name'] = emp_name_dict.get(str(row.get('emp_id') or '').strip(), '')
+
+            alloc = allocation_dict.get(row.get('allocate_id'))
+            alloc_code = str(alloc['emp_code'] or '').strip() if alloc else ''
+            row['alloc_emp_code'] = alloc_code
+            row['alloc_emp_name'] = emp_name_dict.get(alloc_code, '') if alloc else ''
+            row['alloc_date'] = alloc['date'] if alloc else None
+
         return Response({"status": True, "data": results})
     
 
@@ -4816,7 +4885,7 @@ def get_stock_summary_python(request):
 
 
 
-from django.db.models import Sum, Min, IntegerField, Value
+from django.db.models import Sum, Min, Max, IntegerField, Value
 from django.db.models.functions import Coalesce, Cast
 from django.http import JsonResponse
 
@@ -4875,12 +4944,43 @@ def get_dependency_pc(request):
     job_no = request.GET.get('job_no')
     tb_name = request.GET.get('tb_name')
     color = request.GET.get('color')
+    unit = (request.GET.get('unit') or '').strip()
+    selected_lot = (request.GET.get('lot') or '').strip() or None
 
     if not job_no or not tb_name or not color:
         return JsonResponse({
             "error": "job_no, tb_name and color are required"
         }, status=400)
-       
+
+    if unit and not unit.isdigit():
+        return JsonResponse({"error": "unit must be a number"}, status=400)
+    selected_unit = int(unit) if unit else None
+
+    base_assembly_qs = Assembly_data.objects.filter(
+        job_no=job_no,
+        tb_name=tb_name,
+        color=color
+    )
+
+    # Units available for this job / tb / color (for the unit filter dropdown)
+    units = list(
+        base_assembly_qs.values_list('unit', flat=True).distinct().order_by('unit')
+    )
+
+    # Lots available for this job / tb / color (for the lot filter dropdown)
+    lots = sorted({
+        str(lot).strip()
+        for lot in base_assembly_qs.values_list('lot', flat=True).distinct()
+        if lot is not None and str(lot).strip()
+    })
+
+    def matches_filters(row_unit, row_lot):
+        if selected_unit is not None and row_unit != selected_unit:
+            return False
+        if selected_lot is not None and str(row_lot or '').strip() != selected_lot:
+            return False
+        return True
+
     # 1. Fetch distinct processes in correct order using Min(id)
     processes = list(
         dependency.objects.filter(
@@ -4933,14 +5033,11 @@ def get_dependency_pc(request):
                 or_sequences.update(descriptions)
         process_rules[(process_dependency.tb_id, process_name)] = (and_sequences, or_sequences)
 
-    # 2. Aggregate production per size and sequence.
+    # 2. Aggregate production per size, sequence, unit and lot.
+    #    Production / stock follow the selected unit & lot; balance always uses all units & lots.
     assembly_qs = (
-        Assembly_data.objects.filter(
-            job_no=job_no,
-            tb_name=tb_name,
-            color=color
-        )
-        .values('tb_id', 'size', 'seq')
+        base_assembly_qs
+        .values('tb_id', 'size', 'seq', 'unit', 'lot')
         .annotate(
             total_pc=Coalesce(
                 Sum(Cast('pc', output_field=IntegerField())),
@@ -4950,7 +5047,8 @@ def get_dependency_pc(request):
         )
     )
 
-    size_data = {}
+    size_data = {}        # production of the selected unit / lot (all when none selected)
+    size_data_all = {}    # production of all units and lots, used for balance
     bundle_data = {}
     tb_ids = set()
     sizes_set = set()
@@ -4963,36 +5061,47 @@ def get_dependency_pc(request):
         tb_ids.add(tb_id)
         sizes_set.add(size)
 
-        if size not in size_data:
-            size_data[size] = {}
-        
         # Aggregate totals if multiple rows exist for same size & seq
-        size_data[size][seq] = size_data[size].get(seq, 0) + row['total_pc']
+        size_all = size_data_all.setdefault(size, {})
+        size_all[seq] = size_all.get(seq, 0) + row['total_pc']
 
+        size_unit = size_data.setdefault(size, {})
+        if matches_filters(row['unit'], row['lot']):
+            size_unit[seq] = size_unit.get(seq, 0) + row['total_pc']
+
+    # Bundle sequences are built from all units so dependency checks stay correct;
+    # with a unit / lot selected, only bundles whose latest scan matches count as stock.
     stock_rows = (
-        Assembly_data.objects.filter(
-            job_no=job_no,
-            tb_name=tb_name,
-            color=color
-        )
-        .values('tb_id', 'size', 'bundle_id', 'bdl_no', 'seq')
+        base_assembly_qs
+        .values('tb_id', 'size', 'bundle_id', 'bdl_no', 'seq', 'unit', 'lot')
         .annotate(
             total_pc=Coalesce(
                 Sum(Cast('pc', output_field=IntegerField())),
                 Value(0),
                 output_field=IntegerField()
-            )
+            ),
+            last_id=Max('id')
         )
     )
+    bundle_seq_pc = {}
     for row in stock_rows:
         bundle_key = (row['tb_id'], row['size'], row['bundle_id'])
         bundle = bundle_data.setdefault(bundle_key, {
             'bundle_id': row['bundle_id'],
             'bundle_no': row['bdl_no'],
             'sequences': set(),
-            'pc': 0
+            'pc': 0,
+            'last_id': -1,
+            'last_unit': None,
+            'last_lot': None
         })
-        bundle['pc'] = max(bundle['pc'], row['total_pc'])
+        seq_key = (bundle_key, row['seq'])
+        bundle_seq_pc[seq_key] = bundle_seq_pc.get(seq_key, 0) + row['total_pc']
+        bundle['pc'] = max(bundle['pc'], bundle_seq_pc[seq_key])
+        if row['last_id'] is not None and row['last_id'] > bundle['last_id']:
+            bundle['last_id'] = row['last_id']
+            bundle['last_unit'] = row['unit']
+            bundle['last_lot'] = row['lot']
         bundle['sequences'].update(
             description.strip().casefold()
             for description in split_process_descriptions(row['seq'])
@@ -5001,6 +5110,8 @@ def get_dependency_pc(request):
     stock_data = {}
     stock_bundles = {}
     for (tb_id, size, _), bundle in bundle_data.items():
+        if not matches_filters(bundle['last_unit'], bundle['last_lot']):
+            continue
         for (dependency_tb_id, process_name), (and_sequences, or_sequences) in process_rules.items():
             if dependency_tb_id != tb_id:
                 continue
@@ -5057,10 +5168,11 @@ def get_dependency_pc(request):
 
         for process in processes:
             pc = size_data.get(size, {}).get(process, 0)
+            pc_all_units = size_data_all.get(size, {}).get(process, 0)
 
             seq_data[process] = {
                 "pc": pc,
-                "bal": cut_qty - pc,
+                "bal": cut_qty - pc_all_units,
                 "stock": stock_data.get(size, {}).get(process, 0),
                 "stock_bundles": stock_bundles.get(size, {}).get(process, [])
             }
@@ -5076,6 +5188,10 @@ def get_dependency_pc(request):
         "job_no": job_no,
         "tb_name": tb_name,
         "color": color,
+        "unit": selected_unit,
+        "units": units,
+        "lot": selected_lot,
+        "lots": lots,
         "data": result_data
     })
 
@@ -6988,7 +7104,8 @@ def save_winding_entry(request):
         folding_part = text_value(data.get('foldingParts'), 'Folding Part', 100)
         fabclr = text_value(data.get('fabricColour'), 'Fabric Colour', 50)
         lotno = text_value(data.get('lotNo'), 'Lot No', 10, required=True)
-        size = text_value(data.get('size'), 'Size', 35, required=True)
+        # Size is optional; column is NOT NULL, so store '' when there is no size
+        size = text_value(data.get('size'), 'Size', 35) or ''
         req_kg = decimal_value(data.get('reqKg'), 'Required Kg')
         req_mtr = decimal_value(data.get('reqMtr'), 'Required Mtr')
         prev_kg = decimal_value(data.get('prevKg'), 'Previous Kg')
