@@ -312,6 +312,7 @@ class OrderImages(models.Model):
     aop_img = models.CharField(max_length=1550, blank=True, null=True)
     prn_img = models.CharField(max_length=250, blank=True, null=True)
     plt_img = models.CharField(max_length=250, blank=True, null=True)
+    ind_img = models.CharField(max_length=1550, blank=True, null=True)
     rgb = models.CharField(max_length=15, blank=True, null=True)
 
     class Meta:

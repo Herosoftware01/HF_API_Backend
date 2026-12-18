@@ -128,23 +128,30 @@ def GreyRoll_Employee_Details(request):
 
         obj = EmpDetails.objects.using("default").filter(
             machine_id=machine_id,
-            c_code=c_code,
             date__date=today
         ).order_by("-date", "-sl").first()
 
         if obj:
-            # Update helper only
-            obj.h_code = body.get("h_code") or None
+            obj.c_code = c_code
+            obj.c_name = body.get("c_name")
+
+            obj.h_code = h_code or None
             obj.h_name = body.get("h_name") or None
 
-            obj.save(using="default", update_fields=["h_code", "h_name"])
+            obj.save(
+                using="default",
+                update_fields=[
+                    "c_code", "c_name",
+                    "h_code", "h_name"
+                ]
+            )
 
             return JsonResponse({
-                "message": "Helper updated successfully",
+                "message": "Allocation updated successfully",
                 "saved": True,
                 "updated": True,
                 "sl": obj.sl
-            }, status=201)
+            }, status=200)
 
         # New checker allocation - create new record
         obj = EmpDetails.objects.using("default").create(
@@ -170,15 +177,75 @@ def GreyRoll_Employee_Details(request):
 def GreyRoll_Checking(request):
     rlno = request.GET.get('rlno')
     jobno = request.GET.get('jobno')
+    checkerid = request.GET.get('checkerid')
+    helperid = request.GET.get('helperid')
 
     queryset = CoraRollcheck.objects.using('demo').all()
 
     if rlno and jobno:
 
-        # Check RollCheckingDetails table
-        detail = Details.objects.using("default").filter(rlno=rlno.strip(), jobno=jobno.strip()).first()
+        rlno = rlno.strip()
+        jobno = jobno.strip()
 
-        if detail: 
+        # Check whether the requested roll is already assigned
+        detail = Details.objects.using("default").filter(
+            rlno=rlno,
+            jobno=jobno
+        ).first()
+
+        # Normalize employee IDs
+        current_checker = str(checkerid or '').strip()
+        current_helper = str(helperid or '').strip()
+
+        if detail and detail.submit != 1:
+
+            assigned_checker = str(detail.empid_checker or '').strip()
+            assigned_helper = str(detail.empid_helper or '').strip()
+
+            if (
+                assigned_checker != current_checker or
+                assigned_helper != current_helper
+            ):
+                return JsonResponse({
+                    "status": "Roll Already Allocated",
+                    "message": "This roll is already allocated to another checker/helper.",
+                    "data": []
+                })
+
+        # Employee IDs sent from React
+        employee_ids = [
+            emp.strip()
+            for emp in [checkerid, helperid]
+            if emp and emp.strip()
+        ]
+
+        # Check employees assigned to another unfinished roll
+        if employee_ids:
+
+            busy_records = Details.objects.using("default").filter(
+                Q(submit=0) | Q(submit__isnull=True)
+            ).exclude(
+                rlno=rlno,
+                jobno=jobno
+            )
+
+            conflict = busy_records.filter(
+                Q(empid_checker__in=employee_ids) |
+                Q(empid_helper__in=employee_ids)
+            ).first()
+
+            if conflict:
+                return JsonResponse({
+                    "status": "Employee Already Checking Another Roll",
+                    "message": (
+                        f"Roll {conflict.rlno} / Job {conflict.jobno} "
+                        "is still in progress."
+                    ),
+                    "data": []
+                })
+
+        # Determine current roll status
+        if detail:
             if detail.submit == 1:
                 status = "Roll Already Scanning"
             else:
@@ -186,7 +253,11 @@ def GreyRoll_Checking(request):
         else:
             status = "Ready to Roll Checking"
 
-        queryset = queryset.filter(rlno=rlno.strip(), jobno=jobno.strip())
+        queryset = queryset.filter(
+            rlno=rlno,
+            jobno=jobno
+        )
+
         data = list(queryset.order_by("-year").values())
 
         return JsonResponse({
@@ -233,11 +304,16 @@ def GreyRollChecking_Details(request):
 
     if request.method == "GET":
         rlno = request.GET.get("rlno")
+        mach_id = request.GET.get("mach_id")
+        today = date.today()
 
         queryset = Details.objects.using("default").all()
 
         if rlno:
             queryset = queryset.filter(rlno=rlno.strip())
+
+        if mach_id:
+            queryset = queryset.filter(mach_id=mach_id.strip(), submit=False, date__date=today)
 
         data = list(queryset.values().order_by("-date"))
 

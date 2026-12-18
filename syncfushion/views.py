@@ -924,7 +924,7 @@ def Order_Images(request):
 
     image_fields = [
         'topbot_img', 'mes_img', 'set_img', 'aop_img',
-        'prn_img', 'plt_img', 'tb_img'
+        'prn_img', 'plt_img', 'tb_img', 'ind_img'
     ]
     
     group_fields = ['jobno']
@@ -937,11 +937,15 @@ def Order_Images(request):
         if key not in grouped_data:
             grouped_data[key] = obj.copy()
 
-            # Initialize image fields
+            # Remove parent-level fields
+            grouped_data[key].pop('part', None)
+            grouped_data[key].pop('clr', None)
+
+            # Initialize image arrays
             for field in image_fields:
                 grouped_data[key][field] = []
 
-            # Initialize RGB fields
+            # Initialize RGB arrays
             grouped_data[key]['print_rgb'] = []
             grouped_data[key]['fabric_rgb'] = []
 
@@ -958,10 +962,19 @@ def Order_Images(request):
 
             if raw_path:
                 filename = raw_path.replace('\\', '/').split('/')[-1]
-                image_url = f"https://app.herofashion.com/order_image/{filename}"
 
-                if image_url not in group[field]:
-                    group[field].append(image_url)
+                image_url = (
+                    f"https://app.herofashion.com/order_image/{filename}"
+                )
+
+                image_obj = {
+                    'part': obj.get('part'),
+                    'clr': obj.get('clr'),
+                    'img': image_url
+                }
+
+                if image_obj not in group[field]:
+                    group[field].append(image_obj)
 
         # Print RGB: c1_rgb + c2_rgb
         for field in ['c1_rgb', 'c2_rgb']:
@@ -970,7 +983,7 @@ def Order_Images(request):
             if rgb_value and rgb_value not in group['print_rgb']:
                 group['print_rgb'].append(rgb_value)
 
-        # Fabric RGB: existing rgb field
+        # Fabric RGB
         rgb_value = obj.get('rgb')
 
         if rgb_value and rgb_value not in group['fabric_rgb']:
