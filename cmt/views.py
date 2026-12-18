@@ -206,6 +206,9 @@ def rework_list(request):
         jobno = request.GET.get('jobno', '').strip()
         colour = request.GET.get('colour', '').strip()
         unit = request.GET.get('unit', '').strip()
+        from_date = request.GET.get("from_date")
+        to_date = request.GET.get("to_date")
+        product = request.GET.get("product", '').strip()
 
         queryset = Rework.objects.prefetch_related('defects').all()
 
@@ -217,6 +220,15 @@ def rework_list(request):
 
         if unit:
             queryset = queryset.filter(unit__icontains=unit)
+
+        if from_date:
+            queryset = queryset.filter(date__date__gte=from_date)
+
+        if to_date:
+            queryset = queryset.filter(date__date__lte=to_date)
+
+        if product:
+            queryset = queryset.filter(product__icontains=product)
 
         queryset = queryset.order_by('-id')
 
