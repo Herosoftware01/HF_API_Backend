@@ -1,8 +1,8 @@
 from collections import Counter
 from datetime import datetime
-import json
 import re
 
+from django.db import transaction
 from django.db.models import Count, Q
 from django.http import JsonResponse
 from django.utils import timezone
@@ -50,30 +50,77 @@ def resolve_unit(raw_value):
     return unit, unit.unitcode, unit.unitname
 
 
-def _get_search_mbuds(mbund_id):
-    """
-    Returns search query IDs for TrsMcutstickerprod.mbud.
-    Matches either pcs21.id or pcs21.mbundid.
-    """
-    clean_id = str(mbund_id).strip()
-    pcs21 = TrsCdelPcs21.objects.using("demo").filter(mbundid=clean_id).first()
-    ids = [clean_id]
-    if pcs21:
-        ids.append(pcs21.id)
-        if str(pcs21.id) not in ids:
-            ids.append(str(pcs21.id))
-    return ids
+class BundleError(Exception):
+    def __init__(self, message, status=400):
+        super().__init__(message)
+        self.status = status
 
-def _get_bundle_context(mbund_id):
-    """
-    Finds the exact pcs21 and pcs1 records for a master bundle.
-    """
-    clean_id = str(mbund_id).strip()
-    pcs21 = TrsCdelPcs21.objects.using("demo").filter(mbundid=clean_id).first()
-    pcs1 = None
-    if pcs21:
-        pcs1 = TrsCdelPcs1.objects.using("demo").filter(id=pcs21.id).first()
-    return pcs21, pcs1
+    def response(self):
+        return JsonResponse({"status": "error", "message": str(self)}, status=self.status)
+
+
+def _get_bundle_context(mbundid, post):
+    """Resolve the master, its delivery challan and its assigned unit before any write."""
+    try:
+        master = TrsCdelPcs21.objects.using("demo").get(mbundid=mbundid)
+    except TrsCdelPcs21.DoesNotExist:
+        raise BundleError("Master bundle not found.", 404)
+    except TrsCdelPcs21.MultipleObjectsReturned:
+        raise BundleError("Multiple records match this master bundle. Check PCS21.", 409)
+    except (ValueError, TypeError, OverflowError):
+        raise BundleError("Invalid master bundle ID.")
+
+    if master.id is None:
+        raise BundleError("The master bundle has no DC reference.", 409)
+    try:
+        dc = TrsCdelPcs1.objects.using("demo").get(id=master.id)
+    except TrsCdelPcs1.DoesNotExist:
+        raise BundleError("The master bundle has no matching PCS1 record.", 409)
+    except TrsCdelPcs1.MultipleObjectsReturned:
+        raise BundleError("Multiple PCS1 records match this master bundle.", 409)
+
+    code = str(dc.unitid).strip()
+    if not re.fullmatch(r"[0-9]+", code):
+        raise BundleError("PCS1 has no valid unit code. Correct the DC before scanning.", 409)
+    try:
+        unit = MasUnit.objects.using("main").get(unitcode=code)
+    except MasUnit.DoesNotExist:
+        raise BundleError("The PCS1 unit code is missing from MasUnit.", 409)
+    except MasUnit.MultipleObjectsReturned:
+        raise BundleError("The PCS1 unit code is duplicated in MasUnit.", 409)
+
+    # Older clients may send a unit name or use the approval form's field name.
+    # Neither form is allowed to override the assigned unit.
+    for raw in post.getlist("unit_id") + post.getlist("unitid"):
+        value = raw.strip()
+        if not value:
+            continue
+        if re.fullmatch(r"[0-9]+", value):
+            matches = value.lstrip("0") == code.lstrip("0")
+        else:
+            matches = (
+                value.casefold() not in {"null", "undefined", "none"}
+                and value.casefold() == str(unit.unitname or "").strip().casefold()
+            )
+        if not matches:
+            raise BundleError("Unit does not match the assigned DC. Reload the correct unit.", 409)
+    return master, dc, unit
+
+
+def _bundle_stickers(master):
+    """Prefer the exact master ID. Allow a DC key only if it identifies one master."""
+    stickers = TrsMcutstickerprod.objects.using("demo")
+    direct = stickers.filter(mbud=master.mbundid)
+    if direct.exists() or master.id is None or str(master.id) == str(master.mbundid):
+        return direct
+
+    masters = TrsCdelPcs21.objects.using("demo")
+    if masters.filter(id=master.id).exclude(mbundid=master.mbundid).exists():
+        return direct
+    if masters.filter(mbundid=master.id).exists():
+        return direct
+    return stickers.filter(mbud=master.id)
+
 
 # ==============================================================================
 # Views
@@ -120,12 +167,12 @@ def bundle_home(request):
         except (ValueError, TypeError):
             target_unit_name = str(unit_key)
 
-        search_mbuds = _get_search_mbuds(mbund_id)
-        child_pending = (
-            TrsMcutstickerprod.objects.using("demo")
-            .filter(mbud__in=search_mbuds, scan__in=[0, "0", None])
-            .count()
-        )
+        master = TrsCdelPcs21.objects.using("demo").filter(mbundid=mbund_id).first()
+        if not master:
+            continue
+        child_pending = _bundle_stickers(master).filter(
+            Q(scan="0") | Q(scan__isnull=True) | Q(unit_id__isnull=True)
+        ).count()
         if child_pending > 0:
             pending_counter[target_unit_name] += child_pending
 
@@ -222,34 +269,14 @@ def approve_bundle(request):
     if request.method != "POST":
         return JsonResponse({"status": "error", "message": "POST method required"}, status=405)
 
-    mbundid = request.POST.get("mbundid")
-    raw_unitid = request.POST.get("unitid")
-
-    if not mbundid or not raw_unitid:
+    mbundid = request.POST.get("mbundid", "").strip()
+    if not mbundid or not any(request.POST.get(k, "").strip() for k in ("unitid", "unit_id")):
         return JsonResponse({"status": "error", "message": "mbundid and unitid are required"}, status=400)
 
     try:
-        _, current_unit_code, _ = resolve_unit(raw_unitid)
-    except ValueError as e:
-        return JsonResponse({"status": "error", "message": str(e)}, status=400)
-
-    try:
-        pcs21 = TrsCdelPcs21.objects.using("demo").get(mbundid=mbundid)
-    except TrsCdelPcs21.DoesNotExist:
-        return JsonResponse({"status": "error", "message": f"Bundle {mbundid} not found"}, status=404)
-
-    try:
-        pcs1 = TrsCdelPcs1.objects.using("demo").get(id=pcs21.id)
-    except TrsCdelPcs1.DoesNotExist:
-        return JsonResponse({"status": "error", "message": "Matching DC record not found in PCS1"}, status=404)
-
-    if pcs1.unitid != current_unit_code:
-        expected_unit = MasUnit.objects.using("main").filter(unitcode=pcs1.unitid).first()
-        expected_name = expected_unit.unitname if expected_unit else str(pcs1.unitid)
-        return JsonResponse({
-            "status": "error",
-            "message": f"Bundle {mbundid} belongs to {expected_name}, not this unit."
-        }, status=400)
+        pcs21, pcs1, unit = _get_bundle_context(mbundid, request.POST)
+    except BundleError as exc:
+        return exc.response()
 
     if pcs21.mbappr == 1:
         return JsonResponse({
@@ -257,19 +284,17 @@ def approve_bundle(request):
             "message": f"Bundle {mbundid} is already approved"
         }, status=200)
 
-    pcs21.mbappr = 1
-    pcs21.save(using="demo")
-
-    # IMPORTANT: Ensure all sub-stickers under this master bundle are ready with scan = '0'
-    # so they are NOT treated as already completed!
-    search_mbuds = [pcs21.id, pcs21.mbundid, str(pcs21.id), str(pcs21.mbundid)]
-    TrsMcutstickerprod.objects.using("demo").filter(mbud__in=search_mbuds).update(scan="0")
+    # Pending stickers receive the unit when they are scanned.
+    with transaction.atomic(using="demo"):
+        pcs21.mbappr = 1
+        pcs21.save(using="demo", update_fields=["mbappr"])
+        _bundle_stickers(pcs21).update(scan="0")
 
     # Create tracking row in Bundlereport
     Bundlereport.objects.using("app").create(
         s_date=timezone.now(),
         job_no=pcs1.jobno,
-        unit_id=str(pcs1.unitid),
+        unit_id=str(unit.unitcode),
         mbundle_id=str(pcs21.mbundid),
         tb_name=str(pcs1.tbid),
         total_bundles=pcs1.totbdl,
@@ -327,40 +352,23 @@ def fetch_bundle_details(request):
     if request.method != "POST":
         return JsonResponse({"status": "error", "message": "POST required"}, status=405)
 
-    mbundid = request.POST.get("mbundid")
-    if not mbundid:
+    clean_mbundid = request.POST.get("mbundid", "").strip()
+    if not clean_mbundid:
         return JsonResponse({"status": "error", "message": "mbundid is required"}, status=400)
 
-    clean_mbundid = str(mbundid).strip()
-    pcs21, pcs1 = _get_bundle_context(clean_mbundid)
+    try:
+        master, _, unit = _get_bundle_context(clean_mbundid, request.POST)
+    except BundleError as exc:
+        return exc.response()
 
-    # 1. Search strictly by mbundid first
-    pcs3_qs = TrsMcutstickerprod.objects.using("demo").filter(mbud=clean_mbundid)
-
-    # 2. If no direct match by mbud, filter with jobno context to prevent cross-contamination
-    if not pcs3_qs.exists() and pcs1 and pcs1.jobno:
-        # Check if stickers match by jobno and master bundle id or sticker prefix
-        pcs3_qs = TrsMcutstickerprod.objects.using("demo").filter(
-            Q(mbud=clean_mbundid) | Q(bundid__icontains=clean_mbundid)
-        )
-
-    # If still not found, search with fallback but never use small integers like pcs21.id blindly
-    if not pcs3_qs.exists():
-        return JsonResponse({
-            "status": "error", 
-            "message": f"No child bundle records found for Master Bundle {clean_mbundid}"
-        })
-
-    data = list(pcs3_qs.values(
-        "bund_id",
-        "sizid",
-        "lotno",
-        "bdl",
-        "pc",
-        "comboclr",
-        "bundid",
-        "scan"
+    data = list(_bundle_stickers(master).values(
+        "bund_id", "sizid", "lotno", "bdl", "pc", "comboclr", "bundid", "scan", "unit_id"
     ))
+    if not data:
+        return JsonResponse({
+            "status": "error",
+            "message": f"No child stickers could be linked safely to master {clean_mbundid}."
+        }, status=404)
 
     size_ids = {row["sizid"] for row in data if row.get("sizid") is not None}
     size_names = dict(
@@ -371,91 +379,82 @@ def fetch_bundle_details(request):
 
     for row in data:
         row["sizname"] = size_names.get(row["sizid"], str(row.get("sizid", "")))
-        row["scan"] = 1 if str(row.get("scan")).strip() in ["1", "True"] else 0
+        # A legacy scan with a missing unit must remain available for a new scan.
+        row["scan"] = int(
+            str(row["scan"]).strip() in ("1", "True")
+            and str(row["unit_id"]).strip() == str(unit.unitcode)
+        )
 
     return JsonResponse({
         "status": "success",
         "mbundid": clean_mbundid,
+        "unit_id": unit.unitcode,
         "rows": data
     })
 
 
-# ==============================================================================
-# Fixed update_child_bundle_scan
-# ==============================================================================
+def _write_child_scan(children, barcode, unit_code):
+    """Update exactly one sticker. Roll back duplicate matches on the demo DB."""
+    # Prefer the stored barcode. Some scanners omit the final zero or the ~0 suffix.
+    if barcode.endswith("~0"):
+        alternatives = [barcode[:-1], barcode[:-2]]
+    elif barcode.endswith("~"):
+        alternatives = [barcode + "0"]
+    else:
+        alternatives = [barcode + "~0"]
+
+    with transaction.atomic(using="demo"):
+        matched = children.filter(bundid=barcode)
+        updated = matched.update(scan="1", unit_id=unit_code)
+        if updated == 0:
+            matched = children.filter(bundid__in=[v for v in alternatives if v])
+            updated = matched.update(scan="1", unit_id=unit_code)
+        if updated == 0:
+            raise BundleError("Child barcode not found under the selected master.", 404)
+        if updated != 1:
+            raise BundleError("More than one sticker matched. Scan cancelled.", 409)
+        if not matched.filter(scan="1", unit_id=unit_code).exists():
+            raise BundleError("The database did not retain the scan and unit. Scan rolled back.", 409)
+
 
 @csrf_exempt
 def update_child_bundle_scan(request):
     if request.method != "POST":
         return JsonResponse({"status": "error", "message": "POST required"}, status=405)
 
-    bundid = request.POST.get("bundid")
-    mbundid = request.POST.get("mbundid")
-    
-    # 1. Capture the unit_id sent from the React frontend
-    unit_id_from_client = request.POST.get("unit_id")
-
-    if not bundid or not mbundid:
+    barcode = request.POST.get("bundid", "").strip()
+    mbundid = request.POST.get("mbundid", "").strip()
+    if not barcode or not mbundid:
         return JsonResponse({"status": "error", "message": "bundid and mbundid required"}, status=400)
 
-    clean_mbundid = str(mbundid).strip()
-    clean_bundid = str(bundid).strip()
+    try:
+        master, _, unit = _get_bundle_context(mbundid, request.POST)
+        children = _bundle_stickers(master)
+        _write_child_scan(children, barcode, unit.unitcode)
+    except BundleError as exc:
+        return exc.response()
 
-    pcs21, pcs1 = _get_bundle_context(clean_mbundid)
-    if not pcs21:
-        return JsonResponse({"status": "error", "message": "Invalid master bundle"}, status=404)
-
-    # 2. Prioritize the unit_id from the frontend, fallback to pcs1 context
-    target_unit_id = unit_id_from_client if unit_id_from_client else (pcs1.unitid if pcs1 else None)
-
-    # Handle ~0 format variants
-    possible_ids = [clean_bundid]
-    if clean_bundid.endswith("~0"):
-        possible_ids.append(clean_bundid[:-2])
-    else:
-        possible_ids.append(clean_bundid + "~0")
-
-    # Update only the child sticker belonging to this master bundle
-    updated = TrsMcutstickerprod.objects.using("demo").filter(
-        mbud=clean_mbundid,
-        bundid__in=possible_ids
-    ).update(
-        scan="1",
-        unit_id=target_unit_id  # Now this will receive the correct unit_id
+    counts = children.aggregate(
+        total=Count("mbud"),
+        scanned=Count("mbud", filter=Q(scan="1", unit_id=unit.unitcode)),
     )
-
-    if updated == 0:
-        # Fallback if mbud is stored differently in TrsMcutstickerprod
-        updated = TrsMcutstickerprod.objects.using("demo").filter(
-            bundid__in=possible_ids
-        ).update(
-            scan="1",
-            unit_id=target_unit_id
-        )
-
-    if updated == 0:
-        return JsonResponse({"status": "error", "message": f"Child bundle {bundid} not found"}, status=404)
-
-    # Check sibling completion strictly under this master bundle
-    total_count = TrsMcutstickerprod.objects.using("demo").filter(mbud=clean_mbundid).count()
-    scanned_count = TrsMcutstickerprod.objects.using("demo").filter(
-        mbud=clean_mbundid,
-        scan__in=[1, "1", True]
-    ).count()
-
-    all_done = (total_count == scanned_count and total_count > 0)
+    total_count, scanned_count = counts["total"], counts["scanned"]
+    all_done = total_count > 0 and total_count == scanned_count
 
     if all_done:
-        Bundlereport.objects.using("app").filter(mbundle_id=clean_mbundid).update(
-            scan=1,
-            unit_id=str(target_unit_id),
-            r_date=timezone.now().date()
-        )
+        # Only close pending reports for this master and this unit. The report DB
+        # is separate, so keep completion idempotent for a retry.
+        report_units = [str(unit.unitcode)]
+        if unit.unitname:
+            report_units.append(unit.unitname)
+        Bundlereport.objects.using("app").filter(
+            mbundle_id=str(master.mbundid), unit_id__in=report_units, scan=0
+        ).update(scan=1, unit_id=str(unit.unitcode), r_date=timezone.now().date())
 
     return JsonResponse({
         "status": "success",
         "all_done": all_done,
         "total": total_count,
         "scanned": scanned_count,
-        "unit_id": target_unit_id
+        "unit_id": unit.unitcode,
     })

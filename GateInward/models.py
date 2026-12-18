@@ -118,6 +118,7 @@ class Accessories_Inward(models.Model):
     inwarddate = models.DateTimeField(db_column='InwardDate')  # Removed duplicate 'inwardate' field
     jonno = models.CharField(db_column='JonNo', max_length=50, blank=True, null=True)
     pono = models.IntegerField(db_column='PONo', blank=True, null=True)
+    podate = models.DateTimeField(db_column='PODate', blank=True, null=True)
     poyear = models.IntegerField(db_column='POYear', blank=True, null=True)
     dcref = models.CharField(db_column='DCRef', max_length=50, blank=True, null=True)
     dcdate = models.DateTimeField(db_column='DCDate', blank=True, null=True)
