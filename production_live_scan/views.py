@@ -29,6 +29,7 @@ from django.db.models import Sum, Value
 from django.db.models.functions import Coalesce
 from django.views import View
 from .models import user_unit_permission
+from .models import VueShiftrate, VwUnitattSalaryDetails
 from herofashion.models import User
 from qcapp.models import Unit
 from django.db.models import Sum, IntegerField, Value
@@ -2081,6 +2082,13 @@ class GetUnitAssemply(APIView):
                 date__gte=date.today(),
             ).order_by('-date')
 
+        # Show only the selected line of the unit
+        line = str(line or '').strip()
+        if line:
+            if not line.isdigit():
+                return Response({"status": False, "error": "line must be a number"}, status=400)
+            data = data.filter(line=int(line))
+
         results = list(data.values(
             'id', 'bundle_id', 'bdl_no', 'job_no', 'seq', 'pc', 'color', 'date', 'tb_name',
             'emp_id', 'size', 'lot', 'line', 'entry_mode', 'allocate_id',
@@ -2124,7 +2132,215 @@ class GetUnitAssemply(APIView):
             row['alloc_date'] = alloc['date'] if alloc else None
 
         return Response({"status": True, "data": results})
-    
+
+
+########################## Production P&L ##########################
+
+# Slot windows for a production date D (gaps fold into the previous slot):
+#   Slot-1: D 08:00   -> D 17:45   (8.30 to 5.30)
+#   Slot-2: D 17:45   -> D 21:00   (5.45 to 8.00)
+#   Slot-3: D 21:00   -> D+1 00:00 (9 to 11.45)
+#   Slot-4: D+1 00:00 -> D+1 08:00 (12 to 8.00)
+PL_SLOTS = [
+    (1, dt_time(8, 0), 0),
+    (2, dt_time(17, 45), 0),
+    (3, dt_time(21, 0), 0),
+    (4, dt_time(0, 0), 1),
+]
+
+
+def _staff_photo_url(raw_path):
+    # Empwisesal.photo is a UNC path (\\10.1.21.11\d\staff_employee_images\22162.jpg) -> public URL
+    filename = str(raw_path or '').replace('\\', '/').rstrip('/').split('/')[-1].strip()
+    return f"https://hfapi.herofashion.com/staff_images/{filename}" if filename else ""
+
+
+def _pl_slot_for(scan_dt, prod_date):
+    """Return slot number (1-4) for a scan datetime within the production date window."""
+    slot_no = 1
+    for no, start_time, day_offset in PL_SLOTS:
+        start = datetime.combine(prod_date + timedelta(days=day_offset), start_time)
+        if scan_dt >= start:
+            slot_no = no
+    return slot_no
+
+
+class ProductionPLView(APIView):
+    """
+    Production P&L: assembly_data for one production date, grouped by
+    employee / unit / job / top-bottom / process / slot.
+    Slot, unit and employee filtering are done on the client.
+    """
+    def get(self, request):
+        selected_date = (request.query_params.get('date') or '').strip()
+        try:
+            prod_date = (
+                datetime.strptime(selected_date, '%Y-%m-%d').date()
+                if selected_date else date.today()
+            )
+        except ValueError:
+            return Response({"status": False, "error": "date must be YYYY-MM-DD"}, status=400)
+
+        start = datetime.combine(prod_date, dt_time(8, 0))
+        end = start + timedelta(days=1)
+
+        scans = Assembly_data.objects.filter(
+            date__gte=start, date__lt=end
+        ).values('emp_id', 'unit', 'job_no', 'tb_name', 'seq', 'bundle_id', 'pc', 'date')
+
+        groups = {}
+        for scan in scans.iterator():
+            emp_id = str(scan['emp_id'] or '').strip()
+            slot_no = _pl_slot_for(scan['date'], prod_date)
+            key = (
+                emp_id,
+                scan['unit'],
+                str(scan['job_no'] or '').strip(),
+                str(scan['tb_name'] or '').strip(),
+                str(scan['seq'] or '').strip(),
+                slot_no,
+            )
+            group = groups.setdefault(key, {'pcs': 0, 'bundles': set()})
+            try:
+                group['pcs'] += int(float(scan['pc'] or 0))
+            except (TypeError, ValueError):
+                pass
+            group['bundles'].add(scan['bundle_id'])
+
+        emp_codes = {int(key[0]) for key in groups if key[0].isdigit()}
+        emp_name_dict = {}
+        emp_photo_dict = {}
+        if emp_codes:
+            try:
+                for emp in Empwisesal.objects.using('main').filter(
+                    code__in=emp_codes
+                ).values('code', 'name', 'photo'):
+                    emp_name_dict[str(emp['code'])] = emp['name']
+                    emp_photo_dict[str(emp['code'])] = _staff_photo_url(emp['photo'])
+            except Exception as e:
+                print(f"Unable to load employee names: {e}")
+
+        # SAM rate: vue_shiftrate (demo DB) matched on JobNo + TopBottom_des + Process_des
+        def norm(value):
+            return ' '.join(str(value or '').split()).casefold()
+
+        rate_dict = {}
+        job_nos = {key[2] for key in groups if key[2]}
+        if job_nos:
+            try:
+                for rate_row in VueShiftrate.objects.using('demo').filter(
+                    jobno__in=job_nos
+                ).values('jobno', 'topbottom_des', 'process_des', 'rate'):
+                    if rate_row['rate'] is None:
+                        continue
+                    rate_key = (norm(rate_row['jobno']), norm(rate_row['topbottom_des']), norm(rate_row['process_des']))
+                    rate_dict.setdefault(rate_key, float(rate_row['rate']))
+            except Exception as e:
+                print(f"Unable to load shift rates: {e}")
+
+        def get_sam_rate(job_no, tb_name, seq):
+            rate = rate_dict.get((norm(job_no), norm(tb_name), norm(seq)))
+            if rate is not None:
+                return rate
+            # Combined sequence ("A, B") -> sum of each process rate when all are found
+            parts = split_process_descriptions(seq)
+            if len(parts) > 1:
+                part_rates = [rate_dict.get((norm(job_no), norm(tb_name), norm(part))) for part in parts]
+                if all(r is not None for r in part_rates):
+                    return round(sum(part_rates), 4)
+            return None
+
+        rows = []
+        for (emp_id, unit, job_no, tb_name, seq, slot_no), value in groups.items():
+            sam_rate = get_sam_rate(job_no, tb_name, seq)
+            rows.append({
+                'emp_id': emp_id,
+                'emp_name': emp_name_dict.get(emp_id, ''),
+                'emp_photo': emp_photo_dict.get(emp_id, ''),
+                'unit': unit,
+                'job_no': job_no,
+                'tb_name': tb_name,
+                'seq': seq,
+                'slot': slot_no,
+                'tot_pcs': value['pcs'],
+                'tot_bdl': len(value['bundles']),
+                'sam_rate': sam_rate,
+                'amount': round(value['pcs'] * sam_rate, 2) if sam_rate is not None else None,
+            })
+
+        # Slot salary: vw_Unitatt_Salary_Details (demo DB) matched on Slot + Dt + Code
+        # slot salary = Salary + EsiPF + Bonus  ->  {emp_id: {slot: amount}}
+        salaries = {}
+        if emp_codes:
+            try:
+                salary_rows = VwUnitattSalaryDetails.objects.using('demo').filter(
+                    code__in=emp_codes,
+                    dt__gte=datetime.combine(prod_date, dt_time.min),
+                    dt__lt=datetime.combine(prod_date + timedelta(days=1), dt_time.min),
+                ).values('code', 'slot', 'salary', 'esipf', 'bonus')
+                for sal in salary_rows:
+                    total = (sal['salary'] or 0) + (sal['esipf'] or 0) + (sal['bonus'] or 0)
+                    emp_slots = salaries.setdefault(str(sal['code']), {})
+                    emp_slots[sal['slot']] = round(float(emp_slots.get(sal['slot'], 0)) + float(total), 2)
+            except Exception as e:
+                print(f"Unable to load slot salary: {e}")
+
+        return Response({
+            "status": True,
+            "date": prod_date.isoformat(),
+            "data": rows,
+            "salaries": salaries,
+        })
+
+
+class ProductionPLDetailsView(APIView):
+    """
+    Bundle-level scans behind one Production P&L row (Tot.Pcs click).
+    Params: date, emp_id, unit, job_no, tb_name, seq, slot (1-4 or 'all').
+    """
+    def get(self, request):
+        params = request.query_params
+        selected_date = (params.get('date') or '').strip()
+        slot = (params.get('slot') or 'all').strip().lower()
+        unit = (params.get('unit') or '').strip()
+        try:
+            prod_date = datetime.strptime(selected_date, '%Y-%m-%d').date()
+        except ValueError:
+            return Response({"status": False, "error": "date must be YYYY-MM-DD"}, status=400)
+        if slot != 'all' and slot not in {'1', '2', '3', '4'}:
+            return Response({"status": False, "error": "slot must be 1-4 or all"}, status=400)
+        if unit and not unit.isdigit():
+            return Response({"status": False, "error": "unit must be a number"}, status=400)
+
+        start = datetime.combine(prod_date, dt_time(8, 0))
+        scans = Assembly_data.objects.filter(
+            date__gte=start,
+            date__lt=start + timedelta(days=1),
+            job_no=(params.get('job_no') or '').strip(),
+            tb_name=(params.get('tb_name') or '').strip(),
+            seq=(params.get('seq') or '').strip(),
+        )
+        emp_id = (params.get('emp_id') or '').strip()
+        scans = scans.filter(emp_id=emp_id) if emp_id else scans.filter(Q(emp_id__isnull=True) | Q(emp_id=''))
+        if unit:
+            scans = scans.filter(unit=int(unit))
+
+        results = []
+        for scan in scans.order_by('date').values(
+            'id', 'bundle_id', 'bdl_no', 'size', 'color', 'lot', 'pc', 'date', 'unit', 'line', 'entry_mode'
+        ):
+            scan_slot = _pl_slot_for(scan['date'], prod_date)
+            if slot != 'all' and scan_slot != int(slot):
+                continue
+            try:
+                scan['pc'] = int(float(scan['pc'] or 0))
+            except (TypeError, ValueError):
+                scan['pc'] = 0
+            scan['slot'] = scan_slot
+            results.append(scan)
+
+        return Response({"status": True, "data": results})
+
 
 # def assembly_emp(request):
 #     unit = request.GET.get('unit')
@@ -2260,6 +2476,7 @@ def assembly_emp(request):
         'jobno',
         'top_bottom',
         'status',
+        'emp_type',
     ))
 
     # Get preparatory parts
@@ -2318,21 +2535,43 @@ def assembly_emp(request):
         if emp['emp_code'].isdigit()
     ]
 
-    emp_names = Empwisesal.objects.using('main').filter(
+    emp_names = list(Empwisesal.objects.using('main').filter(
         code__in=emp_codes
-    ).values('code', 'name')
+    ).values('code', 'name', 'photo', 'shift_contract'))
+
+    # S = Shift, C = Contract (Empwisesal.Shift_Contract)
+    emp_shift_dict = {
+        str(emp['code']): str(emp['shift_contract'] or 'S').strip().upper() or 'S'
+        for emp in emp_names
+    }
 
     emp_name_dict = {
         str(emp['code']): emp['name']
         for emp in emp_names
     }
 
-    # Append employee name and preparatory parts
+    # Photo: "\\10.1.21.11\d\staff_employee_images\22162.jpg" -> public staff_images URL
+    def staff_photo_url(raw_path):
+        filename = str(raw_path or '').replace('\\', '/').rstrip('/').split('/')[-1].strip()
+        return f"https://hfapi.herofashion.com/staff_images/{filename}" if filename else ""
+
+    emp_photo_dict = {
+        str(emp['code']): staff_photo_url(emp['photo'])
+        for emp in emp_names
+    }
+
+    # Append employee name, photo and preparatory parts
     for emp in emp_details:
         emp['emp_name'] = emp_name_dict.get(
             emp['emp_code'],
             ''
         )
+        emp['emp_photo'] = emp_photo_dict.get(emp['emp_code'], '')
+        # saved emp_allocate.emp_type wins; else Empwisesal; else contract employee
+        saved_type = str(emp.get('emp_type') or '').strip().upper()
+        if saved_type not in ('S', 'C'):
+            saved_type = emp_shift_dict.get(str(emp['emp_code']).strip(), 'C')
+        emp['emp_type'] = saved_type
 
         key = (
             str(emp['jobno'] or '').strip().casefold(),
@@ -3495,6 +3734,11 @@ class SaveAssemblyAPIView(APIView):
             apply_kgs_stock_deduction(kgs_stock_deduction)
 
             entry_date = timezone.now()
+            # S = Shift, C = Contract: from the allocation, else looked up by employee code
+            assembly_emp_type = str(getattr(allocation, 'emp_type', '') or '').strip().upper()
+            if assembly_emp_type not in ('S', 'C'):
+                from qcapp.views import resolve_emp_type
+                assembly_emp_type = resolve_emp_type(emp_code)
             Assembly_data.objects.bulk_create([
                 Assembly_data(
                     unit=unit,
@@ -3518,6 +3762,7 @@ class SaveAssemblyAPIView(APIView):
                     emp_id=emp_code,
                     entry_mode=entry_mode,
                     allocate_id=allocate_id,
+                    emp_type=assembly_emp_type,
                 )
                 for bundle, description in bundle_process_pairs(
                     [bundles_by_id[bundle_id] for bundle_id in unique_ids],

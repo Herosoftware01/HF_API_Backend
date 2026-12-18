@@ -1,11 +1,26 @@
-
+import datetime
 import json
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
 from .models import VueAccPodetails, VueAccPodetails1, TrsGatemoduleInward,Lotsticker, Accessories_Inward,Accessories_Inward_Batch,Accessories_Inward_Details
 from django.views.decorators.csrf import csrf_exempt
 from django.db import transaction
-from django.utils.dateparse import parse_datetime
+from django.utils.dateparse import parse_datetime,parse_date
+from decimal import Decimal
+from django.views.decorators.http import require_http_methods
+from django.shortcuts import get_object_or_404
+
+
+def parse_dt_or_date(value):
+    if not value:
+        return None
+    dt = parse_datetime(value)
+    if dt:
+        return dt
+    d = parse_date(value)
+    if d:
+        return datetime.combine(d, datetime.min.time())  # use `return d` if podate is a DateField
+    return None
 
 
 def po_details(request):
@@ -141,6 +156,7 @@ def serialize_inward(header):
         "inwarddate": header.inwarddate.isoformat() if header.inwarddate else None,
         "jonno": header.jonno,
         "pono": header.pono,
+        "podate": header.podate.isoformat() if header.podate else None,
         "poyear": header.poyear,
         "dcref": header.dcref,
         "dcdate": header.dcdate.isoformat() if header.dcdate else None,
@@ -216,6 +232,7 @@ def accessories_inward_list_create(request):
                     inwarddate=parse_datetime(data["inwarddate"]),
                     jonno=data.get("jonno"),
                     pono=data.get("pono"),
+                    podate=parse_datetime(data["podate"]) if data.get("podate") else None,
                     poyear=data.get("poyear"),
                     dcref=data.get("dcref"),
                     dcdate=parse_datetime(data["dcdate"]) if data.get("dcdate") else None,
@@ -261,6 +278,34 @@ def accessories_inward_list_create(request):
         except Exception as e:
             return JsonResponse({"status": "error", "message": str(e)}, status=500)
 
+    # PUT: Update by passing "sl" in JSON body (or ?sl=1)
+    if request.method == "PUT":
+        try:
+            data = json.loads(request.body)
+        except json.JSONDecodeError:
+            return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+        sl = data.get("sl") or request.GET.get("sl")
+        if not sl:
+            return JsonResponse({"status": "error", "message": "sl is required for PUT."}, status=400)
+
+        return accessories_inward_detail(request, sl=sl)
+
+    # DELETE: Delete by passing "sl" in JSON body or query param (?sl=1)
+    if request.method == "DELETE":
+        sl = request.GET.get("sl")
+        if not sl and request.body:
+            try:
+                data = json.loads(request.body)
+                sl = data.get("sl")
+            except json.JSONDecodeError:
+                return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+        if not sl:
+            return JsonResponse({"status": "error", "message": "sl is required for DELETE."}, status=400)
+
+        return accessories_inward_detail(request, sl=sl)
+
     return JsonResponse({"status": "error", "message": "Method not allowed"}, status=405)
 
 
@@ -274,6 +319,73 @@ def accessories_inward_detail(request, sl):
     # GET: Single record
     if request.method == "GET":
         return JsonResponse({"status": "success", "data": serialize_inward(header)}, status=200)
+
+
+    # POST: Add a new Accessories_Inward_Details row under this header (sl)
+    if request.method == "POST":
+        try:
+            data = json.loads(request.body)
+        except json.JSONDecodeError:
+            return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+        try:
+            with transaction.atomic():
+                detail = Accessories_Inward_Details.objects.create(
+                    sl=header,
+                    accgorup=data["accgorup"],
+                    itemdescr=data["itemdescr"],
+                    color=data["color"],
+                    size=data["size"],
+                    poqty=Decimal(str(data["poqty"])),
+                    uom=data["uom"],
+                    previousinwardqty=Decimal(str(data["previousinwardqty"])),
+                    balnceqty=Decimal(str(data["balnceqty"])),
+                    inwardwgt=Decimal(str(data["inwardwgt"])),
+                    inwardqty=Decimal(str(data["inwardqty"])),
+                    total_batch=Decimal(str(data["total_batch"])),
+                )
+
+                # Optional: also create batches if included in the payload
+                batches_to_create = [
+                    Accessories_Inward_Batch(
+                        id=detail,
+                        inwarddate=parse_datetime(b["inwarddate"]),
+                        pono=b["pono"],
+                        batchno=b["batchno"],
+                        batchwgt=Decimal(str(b["batchwgt"])),
+                        batchqty=Decimal(str(b["batchqty"])),
+                    )
+                    for b in data.get("batches", [])
+                ]
+                if batches_to_create:
+                    Accessories_Inward_Batch.objects.bulk_create(batches_to_create)
+
+            return JsonResponse(
+                {
+                    "status": "success",
+                    "message": "Detail added successfully",
+                    "data": {
+                        "id": detail.id,
+                        "sl": detail.sl_id,
+                        "accgorup": detail.accgorup,
+                        "itemdescr": detail.itemdescr,
+                        "color": detail.color,
+                        "size": detail.size,
+                        "poqty": str(detail.poqty),
+                        "uom": detail.uom,
+                        "previousinwardqty": str(detail.previousinwardqty),
+                        "balnceqty": str(detail.balnceqty),
+                        "inwardwgt": str(detail.inwardwgt),
+                        "inwardqty": str(detail.inwardqty),
+                        "total_batch": str(detail.total_batch),
+                    },
+                },
+                status=201,
+            )
+        except KeyError as e:
+            return JsonResponse({"status": "error", "message": f"Missing required field: {e}"}, status=400)
+        except Exception as e:
+            return JsonResponse({"status": "error", "message": str(e)}, status=500)
 
     # PUT: Update header and replace details/batches cleanly
     if request.method == "PUT":
@@ -292,6 +404,7 @@ def accessories_inward_detail(request, sl):
                 header.inwarddate = parse_datetime(data["inwarddate"])
                 header.jonno = data.get("jonno")
                 header.pono = data.get("pono")
+                header.podate = parse_datetime(data["podate"]) if data.get("podate") else None
                 header.poyear = data.get("poyear")
                 header.dcref = data.get("dcref")
                 header.dcdate = parse_datetime(data["dcdate"]) if data.get("dcdate") else None
@@ -354,3 +467,94 @@ def accessories_inward_detail(request, sl):
             return JsonResponse({"status": "error", "message": str(e)}, status=500)
 
     return JsonResponse({"status": "error", "message": "Method not allowed"}, status=405)
+
+
+
+def serialize_batch(obj):
+    return {
+        "sl": obj.sl,
+        "id": obj.id_id,  # ForeignKey raw value
+        "inwarddate": obj.inwarddate.isoformat() if obj.inwarddate else None,
+        "pono": obj.pono,
+        "batchno": obj.batchno,
+        "batchwgt": str(obj.batchwgt),
+        "batchqty": str(obj.batchqty),
+    }
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def batch_list_create(request):
+    # READ ALL
+    if request.method == "GET":
+        batches = Accessories_Inward_Batch.objects.all()
+        data = [serialize_batch(b) for b in batches]
+        return JsonResponse({"status": "success", "data": data}, status=200)
+
+    # CREATE
+    if request.method == "POST":
+        try:
+            body = json.loads(request.body)
+            inward_dt = parse_datetime(body["inwarddate"])
+            if not inward_dt:
+                return JsonResponse(
+                    {"status": "error", "message": "Invalid inwarddate format. Use ISO 8601 (e.g. 2026-12-15T10:30:00)."},
+                    status=400,
+                )
+
+            batch = Accessories_Inward_Batch.objects.create(
+                id_id=body["id"],
+                inwarddate=inward_dt,
+                pono=int(body["pono"]),
+                batchno=body["batchno"],
+                batchwgt=Decimal(str(body["batchwgt"])),
+                batchqty=Decimal(str(body["batchqty"])),
+            )
+            return JsonResponse({"status": "success", "data": serialize_batch(batch)}, status=201)
+
+        except KeyError as e:
+            return JsonResponse({"status": "error", "message": f"Missing field: {str(e)}"}, status=400)
+        except Exception as e:
+            return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+
+@csrf_exempt
+@require_http_methods(["GET", "PUT", "PATCH", "DELETE"])
+def batch_detail_update_delete(request, sl):
+    batch = get_object_or_404(Accessories_Inward_Batch, sl=sl)
+
+    # READ SINGLE
+    if request.method == "GET":
+        return JsonResponse({"status": "success", "data": serialize_batch(batch)}, status=200)
+
+    # UPDATE (Full or Partial)
+    if request.method in ["PUT", "PATCH"]:
+        try:
+            body = json.loads(request.body)
+
+            if "id" in body:
+                batch.id_id = body["id"]
+            if "inwarddate" in body:
+                inward_dt = parse_datetime(body["inwarddate"])
+                if not inward_dt:
+                    return JsonResponse({"status": "error", "message": "Invalid inwarddate format."}, status=400)
+                batch.inwarddate = inward_dt
+            if "pono" in body:
+                batch.pono = int(body["pono"])
+            if "batchno" in body:
+                batch.batchno = body["batchno"]
+            if "batchwgt" in body:
+                batch.batchwgt = Decimal(str(body["batchwgt"]))
+            if "batchqty" in body:
+                batch.batchqty = Decimal(str(body["batchqty"]))
+
+            batch.save()
+            return JsonResponse({"status": "success", "data": serialize_batch(batch)}, status=200)
+
+        except Exception as e:
+            return JsonResponse({"status": "error", "message": str(e)}, status=400)
+
+    # DELETE
+    if request.method == "DELETE":
+        batch.delete()
+        return JsonResponse({"status": "success", "message": f"Batch {sl} deleted"}, status=200)
