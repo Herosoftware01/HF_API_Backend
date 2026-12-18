@@ -766,7 +766,7 @@ class EmployeeAPIView(APIView):
             employees = employees.exclude(code__in=online_emp_codes)
             contractors = contractors.exclude(code__in=online_emp_codes)
             
-        employees = employees.values('code', 'name', 'photo', 'dept')
+        employees = employees.values('code', 'name', 'photo', 'dept', 'shift_contract')
 
         staff_url = settings.STAFF_IMAGES_URL.rstrip('/')
 
@@ -784,7 +784,9 @@ class EmployeeAPIView(APIView):
                 "name": emp['name'],
                 "dept": emp['dept'],  # already string in this table
                 "photo": photo_url,
-                "source": "empwisesal"
+                "source": "empwisesal",
+                # Empwisesal.Shift_Contract: S = Shift, C = Contract
+                "emp_type": (emp.get('shift_contract') or 'S').strip().upper() or 'S',
             }
             if include_online:
                 employee_data["online_allocation"] = online_allocations.get(str(emp["code"]))
@@ -808,7 +810,8 @@ class EmployeeAPIView(APIView):
                 "name": f"{emp.name} ({contractor_name})" if contractor_name else emp.name,
                 "dept": contractor_name,  # Mas_contract contractor description/name
                 "photo": None,
-                "source": "contract_employee"
+                "source": "contract_employee",
+                "emp_type": "C",
             }
             if include_online:
                 employee_data["online_allocation"] = online_allocations.get(str(emp.code))
@@ -942,6 +945,28 @@ class Employee_and_staff_login_APIView(APIView):
         #     })
 
         # return Response(data)
+
+def resolve_emp_type(emp_code, given=None):
+    """S = Shift, C = Contract. Empwisesal.Shift_Contract wins; contract employees are C."""
+    code = str(emp_code or '').strip()
+    if code:
+        value = None
+        try:  # Empwisesal.code is numeric; contract codes may not be
+            value = (
+                Empwisesal.objects.using('main')
+                .filter(code=code)
+                .values_list('shift_contract', flat=True)
+                .first()
+            )
+        except (ValueError, TypeError):
+            value = None
+        if value and str(value).strip().upper() in ('S', 'C'):
+            return str(value).strip().upper()
+        if Cont_employee.objects.using('default').filter(code=code).exists():
+            return 'C'
+    given = str(given or '').strip().upper()
+    return given if given in ('S', 'C') else 'S'
+
 
 class EmpAllocateAPIView(APIView):
 
@@ -1178,7 +1203,11 @@ class EmpAllocateAPIView(APIView):
             jobno=jobno,
             top_bottom=top_bottom,
             seq=sequence,
-            date=allocation_time
+            date=allocation_time,
+            emp_type=resolve_emp_type(
+                emp_code,
+                emp_data.get("emp_type") if isinstance(emp_data, dict) else data.get("emp_type"),
+            ),
         )
 
         # -------------------------
@@ -1924,8 +1953,8 @@ def get_allocate_live(request):
         Assembly_data.objects.filter(
             unit=unit_id,
             line=assembly_line,
-            entry_date__gte=shift_start,
-            entry_date__lt=shift_end,
+            date__gte=shift_start,
+            date__lt=shift_end,
             allocate_id__in=emp_allocation_ids,
         ).values(
             "allocate_id",
@@ -1934,7 +1963,7 @@ def get_allocate_live(request):
             "tb_name",
             "seq",
             "pc",
-            "entry_date"
+            "date"
         )
     )
 
@@ -2074,7 +2103,7 @@ def get_allocate_live(request):
     )
 
     for scan in scans:
-        scan_datetime = scan["entry_date"]
+        scan_datetime = scan["date"]
         if timezone.is_aware(scan_datetime):
             scan_datetime = localtime(scan_datetime)
         scan_time = scan_datetime.time().replace(
