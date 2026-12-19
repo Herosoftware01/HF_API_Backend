@@ -220,6 +220,7 @@ class machine_details(models.Model):
     Item = models.CharField(max_length=100)
     Description = models.CharField(max_length=100)
     mcgrp = models.CharField(max_length=50,blank=True, null=True)
+    rental = models.BooleanField(default=False)
 
 
 class MachineAllocation(models.Model):
@@ -380,6 +381,7 @@ class emp_allocate(models.Model):
     seq = models.CharField(max_length=500)
     jobno = models.CharField(max_length=100)
     top_bottom = models.CharField(max_length=100)
+    emp_type = models.CharField(max_length=10)
 
 
 class sequency_data(models.Model):

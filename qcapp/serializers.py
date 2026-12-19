@@ -114,13 +114,22 @@ class MachineAllocationSerializer(serializers.ModelSerializer):
             # Default profile picture if none exists
             photo_url = "https://hfapi.herofashion.com/media/noimage.png"
 
+        # S = Shift, C = Contract (old rows saved before emp_type existed are derived)
+        emp_type = str(latest_emp.emp_type or '').strip().upper()
+        if emp_type not in ('S', 'C'):
+            if emp_details:
+                emp_type = str(emp_details.shift_contract or 'S').strip().upper() or 'S'
+            else:
+                emp_type = 'C'
+
         return [
             {
                 "allocation_id": latest_emp.id,
                 "emp_code": latest_emp.emp_code,
                 "name": str(name),
                 "status": latest_emp.status,
-                "photo":photo_url
+                "photo":photo_url,
+                "emp_type": emp_type,
             }
         ]
     

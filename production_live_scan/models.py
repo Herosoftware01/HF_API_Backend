@@ -51,11 +51,12 @@ class Assembly_data(models.Model):
     entry_date = models.DateTimeField()
     scan = models.BooleanField(default=False)
     lot = models.CharField(max_length=50)
-    emp_id = models.CharField(max_length=20, blank=True, null=True)
+    emp_id = models.CharField(max_length=20)
     entry_mode = models.CharField(max_length=20, blank=True, null=True)
     unit_transfer = models.BooleanField(default=False)
     edit_data = models.BooleanField(default=False)
     allocate_id = models.IntegerField()
+    emp_type = models.CharField(max_length=10)
     # process_des = models.CharField(max_length=500)
 
 
@@ -621,3 +622,29 @@ class ViewPcswgtNeckSeri(models.Model):
     class Meta:
         managed = False
         db_table = 'view_pcswgt_neck_seri'
+
+
+class VueShiftrate(models.Model):
+    jobno = models.CharField(db_column='JobNo', max_length=50)  # Field name made lowercase.
+    topbottom_des = models.CharField(db_column='TopBottom_des', max_length=50, blank=True, null=True)  # Field name made lowercase.
+    process_des = models.CharField(db_column='Process_des', max_length=150, blank=True, null=True)  # Field name made lowercase.
+    rate = models.DecimalField(db_column='Rate', max_digits=18, decimal_places=2, blank=True, null=True)  # Field name made lowercase.
+
+    class Meta:
+        managed = False
+        db_table = 'vue_shiftrate'
+
+
+class VwUnitattSalaryDetails(models.Model):
+    slot = models.IntegerField(db_column='Slot')  # Field name made lowercase.
+    dt = models.DateTimeField(db_column='Dt', blank=True, null=True)  # Field name made lowercase.
+    code = models.IntegerField(db_column='Code', blank=True, null=True)  # Field name made lowercase.
+    sft = models.DecimalField(db_column='Sft', max_digits=21, decimal_places=2, blank=True, null=True)  # Field name made lowercase.
+    salary = models.DecimalField(db_column='Salary', max_digits=18, decimal_places=2, blank=True, null=True)  # Field name made lowercase.
+    esipf = models.DecimalField(db_column='EsiPF', max_digits=18, decimal_places=2, blank=True, null=True)  # Field name made lowercase.
+    bonus = models.DecimalField(db_column='Bonus', max_digits=18, decimal_places=2, blank=True, null=True)  # Field name made lowercase.
+
+    class Meta:
+        managed = False
+        db_table = 'vw_Unitatt_Salary_Details'
+
