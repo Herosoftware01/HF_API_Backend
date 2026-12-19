@@ -3,6 +3,19 @@ from . import views
 
 urlpatterns = [
 
+    # Role Menu Permissions
+    path("permissions/", views.list_permissions, name="list_permissions"),
+    path("permissions/create/", views.create_permission, name="create_permission"),
+    path("permissions/<int:pk>/", views.get_permission, name="get_permission"),
+    path("permissions/<int:pk>/update/", views.update_permission, name="update_permission"),
+    path("permissions/<int:pk>/delete/", views.delete_permission, name="delete_permission"),
+
+    # HR Menu Modules
+    path("modules/", views.list_modules, name="list_modules"),
+    path("modules/create/", views.create_module, name="create_module"),
+    path("modules/<int:pk>/update/", views.update_module, name="update_module"),
+    path("modules/<int:pk>/delete/", views.delete_module, name="delete_module"),
+
     #Employee Module
 
     path('emp_shift_summary/', views.get_emp_shift_summary, name='get_emp_shift_summary'),

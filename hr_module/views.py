@@ -22,7 +22,8 @@ from .models import (
     Timecard,
     ViewActshift,
     ViewEmployeePayslipDetails,
-
+    HrRoleMenuPermissions,
+    HrMenuModules,
 )
 from django.http import JsonResponse
 import os
@@ -48,6 +49,181 @@ from collections import OrderedDict
 from reports .models import Empwisesal,Employeeworking
 import calendar
 from datetime import datetime
+from django.views.decorators.http import require_http_methods
+from django.db import IntegrityError
+
+
+def serialize_module(obj):
+    return {
+        "id": obj.id,
+        "module_name": obj.module_name,
+        "url_path": obj.url_path,
+    }
+
+
+@require_http_methods(["GET"])
+def list_modules(request):
+    qs = HrMenuModules.objects.all().order_by("id")
+    data = [serialize_module(obj) for obj in qs]
+    return JsonResponse({"status": "success", "count": len(data), "data": data}, status=200)
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def create_module(request):
+    try:
+        data = json.loads(request.body)
+        module_name = data["module_name"].strip()
+        url_path = data["url_path"].strip()
+
+        if not module_name or not url_path:
+            return JsonResponse({"status": "error", "message": "module_name and url_path cannot be empty."}, status=400)
+
+        obj = HrMenuModules.objects.create(
+            module_name=module_name,
+            url_path=url_path,
+        )
+        return JsonResponse({"status": "success", "data": serialize_module(obj)}, status=201)
+
+    except KeyError as e:
+        return JsonResponse({"status": "error", "message": f"Missing required field: {e.args[0]}"}, status=400)
+    except IntegrityError:
+        return JsonResponse({"status": "error", "message": "This URL path already exists."}, status=409)
+    except json.JSONDecodeError:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+
+@csrf_exempt
+@require_http_methods(["PUT", "PATCH"])
+def update_module(request, pk):
+    try:
+        obj = HrMenuModules.objects.get(pk=pk)
+        data = json.loads(request.body)
+
+        if "module_name" in data:
+            obj.module_name = data["module_name"].strip()
+        if "url_path" in data:
+            obj.url_path = data["url_path"].strip()
+
+        obj.save()
+        return JsonResponse({"status": "success", "data": serialize_module(obj)}, status=200)
+
+    except HrMenuModules.DoesNotExist:
+        return JsonResponse({"status": "error", "message": "Module not found."}, status=404)
+    except IntegrityError:
+        return JsonResponse({"status": "error", "message": "This URL path already exists."}, status=409)
+    except json.JSONDecodeError:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+
+@csrf_exempt
+@require_http_methods(["DELETE"])
+def delete_module(request, pk):
+    try:
+        obj = HrMenuModules.objects.get(pk=pk)
+        obj.delete()
+        return JsonResponse({"status": "success", "message": "Module deleted."}, status=200)
+    except HrMenuModules.DoesNotExist:
+        return JsonResponse({"status": "error", "message": "Module not found."}, status=404)
+
+
+def serialize_permission(obj):
+    return {
+        "id": obj.id,
+        "role": obj.role,
+        "menu_url": obj.menu_url,
+        "is_active": obj.is_active,
+        "created_at": obj.created_at.isoformat() if obj.created_at else None,
+        "updated_at": obj.updated_at.isoformat() if obj.updated_at else None,
+    }
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def create_permission(request):
+    try:
+        data = json.loads(request.body)
+        now = timezone.now()
+
+        obj = HrRoleMenuPermissions.objects.create(
+            role=data["role"],
+            menu_url=data["menu_url"],
+            is_active=data.get("is_active", True),
+            created_at=now,
+            updated_at=now,
+        )
+        return JsonResponse({"status": "success", "data": serialize_permission(obj)}, status=201)
+
+    except KeyError as e:
+        return JsonResponse({"status": "error", "message": f"Missing required field: {e.args[0]}"}, status=400)
+    except IntegrityError:
+        return JsonResponse({"status": "error", "message": "This role and menu_url combination already exists."}, status=409)
+    except json.JSONDecodeError:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+
+@require_http_methods(["GET"])
+def list_permissions(request):
+    qs = HrRoleMenuPermissions.objects.all()
+
+    # Optional query filters: ?role=Admin&is_active=true
+    role = request.GET.get("role")
+    is_active = request.GET.get("is_active")
+
+    if role:
+        qs = qs.filter(role=role)
+    if is_active is not None:
+        qs = qs.filter(is_active=is_active.lower() == "true")
+
+    data = [serialize_permission(obj) for obj in qs]
+    return JsonResponse({"status": "success", "count": len(data), "data": data}, status=200)
+
+
+@require_http_methods(["GET"])
+def get_permission(request, pk):
+    try:
+        obj = HrRoleMenuPermissions.objects.get(pk=pk)
+        return JsonResponse({"status": "success", "data": serialize_permission(obj)}, status=200)
+    except HrRoleMenuPermissions.DoesNotExist:
+        return JsonResponse({"status": "error", "message": "Permission not found."}, status=404)
+
+
+@csrf_exempt
+@require_http_methods(["PUT", "PATCH"])
+def update_permission(request, pk):
+    try:
+        obj = HrRoleMenuPermissions.objects.get(pk=pk)
+        data = json.loads(request.body)
+
+        if "role" in data:
+            obj.role = data["role"]
+        if "menu_url" in data:
+            obj.menu_url = data["menu_url"]
+        if "is_active" in data:
+            obj.is_active = data["is_active"]
+
+        obj.updated_at = timezone.now()
+        obj.save()
+
+        return JsonResponse({"status": "success", "data": serialize_permission(obj)}, status=200)
+
+    except HrRoleMenuPermissions.DoesNotExist:
+        return JsonResponse({"status": "error", "message": "Permission not found."}, status=404)
+    except IntegrityError:
+        return JsonResponse({"status": "error", "message": "This role and menu_url combination already exists."}, status=409)
+    except json.JSONDecodeError:
+        return JsonResponse({"status": "error", "message": "Invalid JSON payload."}, status=400)
+
+
+@csrf_exempt
+@require_http_methods(["DELETE"])
+def delete_permission(request, pk):
+    try:
+        obj = HrRoleMenuPermissions.objects.get(pk=pk)
+        obj.delete()
+        return JsonResponse({"status": "success", "message": "Permission deleted."}, status=200)
+    except HrRoleMenuPermissions.DoesNotExist:
+        return JsonResponse({"status": "error", "message": "Permission not found."}, status=404)
 
 
 def get_emp_shift_summary(request):
