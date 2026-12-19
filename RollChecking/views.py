@@ -367,9 +367,9 @@ def RollChecking_Details(request):
             )
 
         fields = [
-            'empid_checker', 'checker_name', 'empid_helper', 'helper_name', 'mach_id', 'jobno', 
-            'colour', 'dcno', 'dia', 'lotno', 'type', 'fabric', 'weight', 'meter', 'gsm', 'a_gsm', 'f_dia', 
-            'remark', 'timer', 'image', 'submit', 'submit_date','tpoints', 'grade'
+            'empid_checker', 'checker_name', 'empid_helper', 'helper_name',
+            'mach_id', 'colour', 'dcno', 'meter', 'a_gsm', 'f_dia', 
+            'remark', 'timer', 'submit', 'submit_date','tpoints', 'grade'
         ]
 
         values = {
@@ -448,7 +448,6 @@ def RollChecking_ImageUpload(request):
         rlno = request.GET.get('rlno')
         dcno = request.GET.get('dcno')
         colour = request.GET.get('colour')
-        jobno = request.GET.get('jobno')
 
         if rlno:
             queryset = queryset.filter(rlno=rlno)
@@ -459,16 +458,12 @@ def RollChecking_ImageUpload(request):
         if colour:
             queryset = queryset.filter(colour=colour)
 
-        if jobno:
-            queryset = queryset.filter(jobno=jobno)
-
         data = []
 
         for obj in queryset:
             data.append({
                 'sl': obj.sl,
                 'rlno': obj.rlno,
-                'jobno': obj.jobno,
                 'colour': obj.colour,
                 'dcno': obj.dcno,
                 'image': request.build_absolute_uri(obj.image.url)
@@ -480,7 +475,6 @@ def RollChecking_ImageUpload(request):
     elif request.method == 'POST':
 
         rlno = request.POST.get('rlno')
-        jobno = request.POST.get('jobno')
         colour = request.POST.get('colour')
         dcno = request.POST.get('dcno')
         image = request.FILES.get('image')
@@ -494,7 +488,6 @@ def RollChecking_ImageUpload(request):
         try:
             obj = RollCheckingImage.objects.using('default').create(
                 rlno=rlno,
-                jobno=jobno,
                 colour=colour,
                 dcno=dcno,
                 image=image
@@ -504,7 +497,6 @@ def RollChecking_ImageUpload(request):
                 'message': 'Image uploaded successfully',
                 'sl': obj.sl,
                 'rlno': obj.rlno,
-                'jobno': obj.jobno,
                 'colour': obj.colour,
                 'dcno': obj.dcno,
                 'image': request.build_absolute_uri(obj.image.url)

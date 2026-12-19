@@ -57,21 +57,15 @@ class RollCheckingDetails(models.Model):
 
     mach_id = models.CharField(max_length=5,blank=True, null=True) 
     rlno = models.CharField(max_length=20)
-    jobno = models.CharField(max_length=10, blank=True, null=True)
     colour = models.CharField(max_length=50, blank=True, null=True)
     dcno = models.CharField(max_length=30, blank=True, null=True)
-    dia = models.CharField(max_length=10, blank=True, null=True)
-    lotno = models.IntegerField(blank=True, null=True)
-    type = models.CharField(max_length=10, blank=True, null=True)
-    fabric = models.CharField(max_length=50, blank=True, null=True)
-    weight = models.CharField(max_length=20, blank=True, null=True)
+
     meter = models.CharField(max_length=50, blank=True, null=True)
-    gsm = models.CharField(max_length=20, blank=True, null=True)
     a_gsm = models.CharField(max_length=20, blank=True, null=True)
     f_dia = models.CharField(max_length=50, blank=True, null=True)
     remark = models.CharField(max_length=200, blank=True, null=True)
+
     timer = models.CharField(db_column='Timer',max_length=50, blank=True, null=True) 
-    image = models.CharField(max_length=100, blank=True, null=True)
     submit = models.BooleanField(default=False)
     submit_date =  models.DateTimeField(blank=True, null=True)
     tpoints = models.IntegerField(blank=True, null=True)
@@ -184,6 +178,7 @@ mistake_image_storage = FileSystemStorage(
 class MistakeMaster(models.Model):
     id = models.AutoField(primary_key=True)
     mist_code = models.CharField(max_length=10, unique=True)
+    serial = models.CharField(max_length=5, blank=True, null=True)
     mist_type = models.CharField(max_length=5)
     mist_eng = models.CharField(max_length=50) 
     mist_ta = models.CharField(max_length=50) 
