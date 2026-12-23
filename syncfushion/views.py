@@ -964,7 +964,7 @@ def Order_Images(request):
                 filename = raw_path.replace('\\', '/').split('/')[-1]
 
                 image_url = (
-                    f"https://app.herofashion.com/order_image/{filename}"
+                    f"https://hfapi.herofashion.com/order_images/{filename}"
                 )
 
                 image_obj = {
