@@ -338,7 +338,7 @@ MEDIA_ROOT = os.path.join(BASE_DIR, 'media')
 STAFF_IMAGES_URL = '/staff_images/'
 STAFF_IMAGES_ROOT = r'\\10.1.21.11\d\Staff_Employee_Images'
 
-ORDER_IMAGES_URL = '/Order_images/'
+ORDER_IMAGES_URL = '/order_images/'
 ORDER_IMAGES_ROOT = r'\\10.1.21.11\d\Order_Images'
 
 WORKENTRY_IMAGES_URL = '/workentry_images/'
