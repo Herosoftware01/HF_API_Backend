@@ -1,5 +1,25 @@
 from django.db import models
 
+class HrMenuModules(models.Model):
+    module_name = models.CharField(max_length=150, db_collation='Latin1_General_CI_AI')
+    url_path = models.CharField(max_length=200, unique=True, db_collation='Latin1_General_CI_AI')
+
+    class Meta:
+        managed = False
+        db_table = 'hr_menu_modules'
+
+class HrRoleMenuPermissions(models.Model):
+    role = models.CharField(max_length=100, db_collation='Latin1_General_CI_AI')
+    menu_url = models.CharField(max_length=200, db_collation='Latin1_General_CI_AI')
+    is_active = models.BooleanField()
+    created_at = models.DateTimeField()
+    updated_at = models.DateTimeField()
+
+    class Meta:
+        managed = False
+        db_table = 'hr_role_menu_permissions'
+        unique_together = (('role', 'menu_url'),)
+
 class Committee_Master(models.Model):
     id = models.AutoField(primary_key=True)
     company_name = models.CharField(max_length=100)
