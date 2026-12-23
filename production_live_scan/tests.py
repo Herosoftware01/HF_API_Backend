@@ -2878,3 +2878,221 @@ class ElasticPreviousCuttingTests(SimpleTestCase):
         self.assertEqual(response.data["previous_cutting_mtrs"], "2")
         self.assertEqual(response.data["previous_wastage_mtrs"], "0.15")
         self.assertEqual(response.data["prev_cut_qty_by_size"], {"m": "10", "l": "3"})
+
+
+class StockSupplierTransferTests(TestCase):
+    """Out supplier transfer from the Order Stock page (real DB rows)."""
+
+    URL = "/production_live_scan/stock-supplier-transfer/"
+
+    def setUp(self):
+        from django.utils import timezone as dj_timezone
+
+        from herofashion.models import User
+        from production_master.models import Out_Supplier
+        from qcapp.models import Unit
+
+        from .models import Assembly_data, user_unit_permission
+
+        self.now = dj_timezone.now()
+        self.user = User.objects.create(username="transfer-user")
+        self.unit2 = Unit.objects.create(name="unit-2")
+        Unit.objects.create(name="unit-3")
+        user_unit_permission.objects.create(user=self.user, app="live_app", unit=self.unit2)
+        self.supplier = Out_Supplier.objects.create(supplier_name="ABC Prints", supplier_address="Tiruppur")
+
+        def scan(bundle_id, unit, seq, pc="20"):
+            return Assembly_data.objects.create(
+                unit=unit, line=1, job_no="J1", tb_id=7, tb_name="Top", machine="M1", seq=seq,
+                date=self.now, bundle_id=bundle_id, bdl_no=f"B{bundle_id}", mbud=f"MB{bundle_id}", size="M", size_id=4,
+                color="Red", pc=pc, entry_date=self.now, lot="L1", emp_id="E1", allocate_id=0, emp_type="",
+            )
+
+        scan("101", 2, "Shoulder Join")
+        scan("101", 2, "Side Seam", pc="25")
+        scan("102", 2, "Shoulder Join")
+        scan("201", 3, "Shoulder Join")
+
+    def post(self, **overrides):
+        payload = {
+            "job_no": "J1", "tb_name": "Top", "color": "Red", "from_unit": 2,
+            "supplier_id": self.supplier.id, "user_id": self.user.id,
+            "bundles": [
+                {"bundle_id": "101", "process": "Side Seam"},
+                {"bundle_id": "102", "process": "Side Seam"},
+            ],
+        }
+        payload.update(overrides)
+        return self.client.post(self.URL, data=json.dumps(payload), content_type="application/json")
+
+    def test_saves_one_row_per_bundle_from_its_latest_scan(self):
+        from .models import Assembly_data, bundle_transfer, bundle_transfer_supplier
+
+        res = self.post()
+
+        self.assertEqual(res.status_code, 200, res.content)
+        rows = {row.bundle_id: row for row in bundle_transfer_supplier.objects.all()}
+        self.assertEqual(set(rows), {"101", "102"})
+        row = rows["101"]
+        self.assertEqual(
+            (row.supplier_id, row.supplier_name, row.unit, row.job_no, row.tb_name, row.process),
+            (self.supplier.id, "ABC Prints", 2, "J1", "Top", "Side Seam"),
+        )
+        self.assertEqual((row.bdl_no, row.size, row.color, row.pc, row.lot), ("B101", "M", "Red", "25", "L1"))
+        self.assertEqual((row.tb_id, row.mbud, row.size_id), (7, "MB101", 4))
+        self.assertFalse(row.status)
+        # The bundles' unit 2 scan rows are marked supplier_transfer = 1; unit transfer data untouched.
+        self.assertEqual(
+            set(Assembly_data.objects.filter(supplier_transfer=True).values_list("bundle_id", "seq")),
+            {("101", "Shoulder Join"), ("101", "Side Seam"), ("102", "Shoulder Join")},
+        )
+        self.assertFalse(Assembly_data.objects.filter(bundle_id="201", supplier_transfer=True).exists())
+        self.assertEqual(bundle_transfer.objects.count(), 0)
+        self.assertFalse(Assembly_data.objects.filter(unit_transfer=True).exists())
+
+    def test_received_bundle_marks_its_latest_scan_row(self):
+        from qcapp.models import Unit
+
+        from .models import Assembly_data, bundle_transfer
+
+        # Bundle 201 was scanned in unit 3 and transferred to unit 2, not scanned there yet.
+        row = Assembly_data.objects.get(bundle_id="201")
+        row.unit_transfer = True
+        row.save()
+        bundle_transfer.objects.create(
+            unit=Unit.objects.get(name="unit-2").id, line=1, job_no="J1", tb_id=1, tb_name="Top", machine="M1",
+            seq="Shoulder Join", date=self.now, bundle_id="201", bdl_no="B201", mbud="", size="M", size_id=1,
+            color="Red", pc="20", entry_date=self.now, lot="L1",
+        )
+
+        res = self.post(bundles=[{"bundle_id": "201", "process": "Side Seam"}])
+
+        self.assertEqual(res.status_code, 200, res.content)
+        row.refresh_from_db()
+        self.assertTrue(row.supplier_transfer)
+
+    def test_rejects_bundle_already_with_supplier(self):
+        from .models import bundle_transfer_supplier
+
+        self.assertEqual(self.post().status_code, 200)
+        res = self.post(bundles=[{"bundle_id": "101", "process": "Side Seam"}])
+
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("already with an out supplier", res.json()["error"])
+        self.assertEqual(bundle_transfer_supplier.objects.count(), 2)
+
+    def test_returned_bundle_can_be_sent_again(self):
+        from .models import bundle_transfer_supplier
+
+        self.post()
+        bundle_transfer_supplier.objects.update(status=True)
+
+        res = self.post(bundles=[{"bundle_id": "101", "process": "Side Seam"}])
+
+        self.assertEqual(res.status_code, 200, res.content)
+
+    def test_rejects_unknown_supplier(self):
+        res = self.post(supplier_id=99999)
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.json()["error"], "Selected supplier was not found.")
+
+    def test_rejects_bundle_of_other_unit(self):
+        res = self.post(bundles=[{"bundle_id": "201", "process": "Side Seam"}])
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("201", res.json()["error"])
+
+    def test_rejects_user_without_unit_permission(self):
+        from herofashion.models import User
+
+        other = User.objects.create(username="no-permission")
+        res = self.post(user_id=other.id)
+        self.assertEqual(res.status_code, 403)
+
+    def test_rejects_missing_process(self):
+        res = self.post(bundles=[{"bundle_id": "101", "process": " "}])
+        self.assertEqual(res.status_code, 400)
+
+    def test_bundles_at_supplier_helper_ignores_returned_rows(self):
+        from .models import bundle_transfer_supplier
+        from .views import bundles_at_supplier
+
+        self.post()
+        bundle_transfer_supplier.objects.filter(bundle_id="102").update(status=True)
+
+        self.assertEqual(bundles_at_supplier("J1", "Top", "Red"), {"101"})
+
+    def test_unit_transfer_rejects_bundle_with_supplier(self):
+        from qcapp.models import Line, Unit
+
+        self.post()
+
+        unit3 = Unit.objects.get(name="unit-3")
+        line = Line.objects.create(unit=unit3, line_number=1)
+        res = self.client.post(
+            "/production_live_scan/stock-unit-transfer/",
+            data=json.dumps({
+                "job_no": "J1", "tb_name": "Top", "color": "Red", "from_unit": 2,
+                "unit_id": unit3.id, "line_id": line.id, "bundle_ids": ["101"], "user_id": self.user.id,
+            }),
+            content_type="application/json",
+        )
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("out supplier", res.json()["error"])
+
+    def test_supplier_bundles_lists_order_rows_newest_first(self):
+        from .models import bundle_transfer_supplier
+
+        self.post(bundles=[{"bundle_id": "101", "process": "Side Seam"}])
+        self.post(bundles=[{"bundle_id": "102", "process": "Neck Join"}])
+        bundle_transfer_supplier.objects.filter(bundle_id="101").update(status=True)
+
+        res = self.client.get(
+            "/production_live_scan/stock-supplier-bundles/", {"job_no": "J1", "tb_name": "Top", "color": "Red"}
+        )
+        other = self.client.get(
+            "/production_live_scan/stock-supplier-bundles/", {"job_no": "J1", "tb_name": "Top", "color": "Blue"}
+        )
+        everything = self.client.get("/production_live_scan/stock-supplier-bundles/")
+        with_supplier = self.client.get("/production_live_scan/stock-supplier-bundles/", {"status": "with"})
+        returned = self.client.get("/production_live_scan/stock-supplier-bundles/", {"status": "returned"})
+        bad_status = self.client.get("/production_live_scan/stock-supplier-bundles/", {"status": "x"})
+
+        self.assertEqual(res.status_code, 200)
+        data = res.json()
+        self.assertEqual([row["bundle_id"] for row in data], ["102", "101"])
+        self.assertEqual(
+            {key: data[0][key] for key in ("supplier_name", "unit", "process", "bdl_no", "size", "pc", "status")},
+            {"supplier_name": "ABC Prints", "unit": 2, "process": "Neck Join", "bdl_no": "B102",
+             "size": "M", "pc": "20", "status": False},
+        )
+        self.assertTrue(data[1]["status"])
+        self.assertEqual(other.json(), [])
+        self.assertEqual(
+            {key: data[0][key] for key in ("job_no", "tb_name", "color")},
+            {"job_no": "J1", "tb_name": "Top", "color": "Red"},
+        )
+        self.assertEqual(len(everything.json()), 2)
+        self.assertEqual([row["bundle_id"] for row in with_supplier.json()], ["102"])
+        self.assertEqual([row["bundle_id"] for row in returned.json()], ["101"])
+        self.assertEqual(bad_status.status_code, 400)
+
+    def test_unit_transfer_marks_unit_transfer_only(self):
+        from qcapp.models import Line, Unit
+
+        from .models import Assembly_data
+
+        unit3 = Unit.objects.get(name="unit-3")
+        line = Line.objects.create(unit=unit3, line_number=1)
+        res = self.client.post(
+            "/production_live_scan/stock-unit-transfer/",
+            data=json.dumps({
+                "job_no": "J1", "tb_name": "Top", "color": "Red", "from_unit": 2,
+                "unit_id": unit3.id, "line_id": line.id, "bundle_ids": ["101"], "user_id": self.user.id,
+            }),
+            content_type="application/json",
+        )
+
+        self.assertEqual(res.status_code, 200, res.content)
+        rows = Assembly_data.objects.filter(bundle_id="101")
+        self.assertTrue(all(row.unit_transfer for row in rows))
+        self.assertFalse(any(row.supplier_transfer for row in rows))

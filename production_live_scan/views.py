@@ -15,6 +15,7 @@ from django.utils.dateparse import parse_date, parse_datetime
 from django.utils import timezone
 from django.views.decorators.csrf import csrf_exempt
 import json
+import re
 import requests
 from types import SimpleNamespace
 from django.db import connections
@@ -29,6 +30,8 @@ from django.db.models import Sum, Value
 from django.db.models.functions import Coalesce
 from django.views import View
 from .models import user_unit_permission
+from .models import bundle_transfer_supplier
+from production_master.models import Out_Supplier
 from .models import VueShiftrate, VwUnitattSalaryDetails
 from herofashion.models import User
 from qcapp.models import Unit
@@ -2137,15 +2140,15 @@ class GetUnitAssemply(APIView):
 ########################## Production P&L ##########################
 
 # Slot windows for a production date D (gaps fold into the previous slot):
-#   Slot-1: D 08:00   -> D 17:45   (8.30 to 5.30)
-#   Slot-2: D 17:45   -> D 21:00   (5.45 to 8.00)
-#   Slot-3: D 21:00   -> D+1 00:00 (9 to 11.45)
-#   Slot-4: D+1 00:00 -> D+1 08:00 (12 to 8.00)
+#   Slot-1: D 08:00 -> D 17:45   (8.30am to 5.30pm)
+#   Slot-2: D 17:45 -> D 20:45   (5.45pm to 8.00pm)
+#   Slot-3: D 20:45 -> D 23:45   (8.45pm to 11.30pm)
+#   Slot-4: D 23:45 -> D+1 08:00 (11.45pm to 8.00am)
 PL_SLOTS = [
     (1, dt_time(8, 0), 0),
     (2, dt_time(17, 45), 0),
-    (3, dt_time(21, 0), 0),
-    (4, dt_time(0, 0), 1),
+    (3, dt_time(20, 45), 0),
+    (4, dt_time(23, 45), 0),
 ]
 
 
@@ -2186,11 +2189,15 @@ class ProductionPLView(APIView):
 
         scans = Assembly_data.objects.filter(
             date__gte=start, date__lt=end
-        ).values('emp_id', 'unit', 'job_no', 'tb_name', 'seq', 'bundle_id', 'pc', 'date')
+        ).values('emp_id', 'unit', 'job_no', 'tb_name', 'seq', 'bundle_id', 'pc', 'date', 'emp_type')
 
         groups = {}
+        saved_emp_type = {}  # emp_id -> S/C saved on Assembly_data
         for scan in scans.iterator():
             emp_id = str(scan['emp_id'] or '').strip()
+            scan_type = str(scan['emp_type'] or '').strip().upper()
+            if scan_type in ('S', 'C'):
+                saved_emp_type[emp_id] = scan_type
             slot_no = _pl_slot_for(scan['date'], prod_date)
             key = (
                 emp_id,
@@ -2210,13 +2217,15 @@ class ProductionPLView(APIView):
         emp_codes = {int(key[0]) for key in groups if key[0].isdigit()}
         emp_name_dict = {}
         emp_photo_dict = {}
+        emp_shift_dict = {}  # Empwisesal.Shift_Contract: S = Shift, C = Contract
         if emp_codes:
             try:
                 for emp in Empwisesal.objects.using('main').filter(
                     code__in=emp_codes
-                ).values('code', 'name', 'photo'):
+                ).values('code', 'name', 'photo', 'shift_contract'):
                     emp_name_dict[str(emp['code'])] = emp['name']
                     emp_photo_dict[str(emp['code'])] = _staff_photo_url(emp['photo'])
+                    emp_shift_dict[str(emp['code'])] = str(emp['shift_contract'] or 'S').strip().upper() or 'S'
             except Exception as e:
                 print(f"Unable to load employee names: {e}")
 
@@ -2257,6 +2266,8 @@ class ProductionPLView(APIView):
                 'emp_id': emp_id,
                 'emp_name': emp_name_dict.get(emp_id, ''),
                 'emp_photo': emp_photo_dict.get(emp_id, ''),
+                # saved on scan, else Empwisesal, else contract employee
+                'emp_type': saved_emp_type.get(emp_id) or emp_shift_dict.get(emp_id) or ('C' if emp_id else ''),
                 'unit': unit,
                 'job_no': job_no,
                 'tb_name': tb_name,
@@ -2477,7 +2488,15 @@ def assembly_emp(request):
         'top_bottom',
         'status',
         'emp_type',
+        'date',
     ))
+
+    # Allocation time shown in the employee select step (USE_TZ=False -> stored as local IST)
+    for emp in emp_details:
+        alloc_dt = emp.pop('date', None)
+        emp['allocate_time'] = alloc_dt.strftime('%d-%m-%Y %I:%M %p') if alloc_dt else ''
+        # Same format as the frontend datetime-local value (YYYY-MM-DDTHH:MM) for comparison
+        emp['allocate_datetime'] = alloc_dt.strftime('%Y-%m-%dT%H:%M') if alloc_dt else ''
 
     # Get preparatory parts
     preparatory_data = dependency.objects.filter(
@@ -3410,6 +3429,19 @@ class SaveAssemblyAPIView(APIView):
                 {"error": "The selected employee is not allocated to this machine and job no."},
                 status=status.HTTP_400_BAD_REQUEST
             )
+
+        # Bundle date/time must not be before the employee's allocation time
+        allocation_row = (allocation_query.filter(id=allocate_id).first() if allocate_id else None) or allocation
+        if selected_date and allocation_row.date:
+            check_date = timezone.make_naive(selected_date) if timezone.is_aware(selected_date) else selected_date
+            alloc_dt = allocation_row.date
+            alloc_dt = timezone.make_naive(alloc_dt) if timezone.is_aware(alloc_dt) else alloc_dt
+            if check_date < alloc_dt.replace(second=0, microsecond=0):
+                return Response(
+                    {"error": f"Employee allocated at {alloc_dt.strftime('%d-%m-%Y %I:%M %p')}. "
+                              f"Bundles selected before the allocation time cannot be saved."},
+                    status=status.HTTP_400_BAD_REQUEST
+                )
 
         process_des = str(allocation.seq or '').strip()
         preparatory_processes = get_and_preparatory_processes(
@@ -5185,6 +5217,38 @@ def get_order_qty_data(job_no, tb_name, color):
     return order_qty_data
 
 
+def unit_number_by_id():
+    """qcapp Unit id -> unit number used in Assembly_data ("unit-2" -> 2)."""
+    numbers = {}
+    for unit_id, name in Unit.objects.values_list('id', 'name'):
+        match = re.match(r'^\s*unit-(\d+)\s*$', str(name or ''), re.IGNORECASE)
+        if match:
+            numbers[unit_id] = int(match.group(1))
+    return numbers
+
+
+def bundles_at_supplier(job_no, tb_name, color, bundle_ids=None):
+    """bundle_ids sent to an out supplier and not yet back (bundle_transfer_supplier.status False)."""
+    query = bundle_transfer_supplier.objects.filter(
+        job_no=job_no, tb_name=tb_name, color=color, status=False
+    )
+    if bundle_ids is not None:
+        query = query.filter(bundle_id__in=bundle_ids)
+    return set(query.values_list('bundle_id', flat=True))
+
+
+def latest_bundle_transfers(job_no, tb_name, color, bundle_ids=None):
+    """bundle_id -> (bundle_transfer Unit id, unit number) of the bundle's latest transfer."""
+    query = bundle_transfer.objects.filter(job_no=job_no, tb_name=tb_name, color=color)
+    if bundle_ids is not None:
+        query = query.filter(bundle_id__in=bundle_ids)
+    numbers = unit_number_by_id()
+    latest = {}
+    for bundle_id, unit_id in query.order_by('id').values_list('bundle_id', 'unit'):
+        latest[bundle_id] = (unit_id, numbers.get(unit_id))
+    return latest
+
+
 def get_dependency_pc(request):
     job_no = request.GET.get('job_no')
     tb_name = request.GET.get('tb_name')
@@ -5318,7 +5382,7 @@ def get_dependency_pc(request):
     # with a unit / lot selected, only bundles whose latest scan matches count as stock.
     stock_rows = (
         base_assembly_qs
-        .values('tb_id', 'size', 'bundle_id', 'bdl_no', 'seq', 'unit', 'lot')
+        .values('tb_id', 'size', 'bundle_id', 'bdl_no', 'seq', 'unit', 'lot', 'unit_transfer')
         .annotate(
             total_pc=Coalesce(
                 Sum(Cast('pc', output_field=IntegerField())),
@@ -5338,7 +5402,8 @@ def get_dependency_pc(request):
             'pc': 0,
             'last_id': -1,
             'last_unit': None,
-            'last_lot': None
+            'last_lot': None,
+            'transferred': False
         })
         seq_key = (bundle_key, row['seq'])
         bundle_seq_pc[seq_key] = bundle_seq_pc.get(seq_key, 0) + row['total_pc']
@@ -5347,14 +5412,32 @@ def get_dependency_pc(request):
             bundle['last_id'] = row['last_id']
             bundle['last_unit'] = row['unit']
             bundle['last_lot'] = row['lot']
+            bundle['transferred'] = bool(row['unit_transfer'])
         bundle['sequences'].update(
             description.strip().casefold()
             for description in split_process_descriptions(row['seq'])
         )
 
+    # A bundle whose latest scan row is marked unit_transfer now sits in the unit it
+    # was last transferred to (until it is scanned there).
+    latest_transfers = latest_bundle_transfers(job_no, tb_name, color)
+    for bundle in bundle_data.values():
+        if bundle['transferred']:
+            _, transferred_unit = latest_transfers.get(bundle['bundle_id'], (None, None))
+            if transferred_unit is not None:
+                bundle['from_unit'] = bundle['last_unit']
+                bundle['last_unit'] = transferred_unit
+                units.append(transferred_unit)
+    units = sorted(set(units))
+
+    # Bundles sent to an out supplier are not in any unit's stock until they come back.
+    at_supplier = bundles_at_supplier(job_no, tb_name, color)
+
     stock_data = {}
     stock_bundles = {}
     for (tb_id, size, _), bundle in bundle_data.items():
+        if bundle['bundle_id'] in at_supplier:
+            continue
         if not matches_filters(bundle['last_unit'], bundle['last_lot']):
             continue
         for (dependency_tb_id, process_name), (and_sequences, or_sequences) in process_rules.items():
@@ -5373,7 +5456,11 @@ def get_dependency_pc(request):
                 stock_bundles.setdefault(size, {}).setdefault(process_name, []).append({
                     'bundle_id': bundle['bundle_id'],
                     'bundle_no': bundle['bundle_no'],
-                    'pc': bundle['pc']
+                    'pc': bundle['pc'],
+                    'unit': bundle['last_unit'],
+                    'lot': bundle['last_lot'],
+                    'transferred': bundle['transferred'],
+                    'from_unit': bundle.get('from_unit')
                 })
 
     # 3. Optimize Cut Data: Fetch ALL tb_ids in a SINGLE query using `__in` filter
@@ -5439,6 +5526,382 @@ def get_dependency_pc(request):
         "lots": lots,
         "data": result_data
     })
+
+def get_production_details(request):
+    """Scan rows behind one Production cell of get_dependency_pc (size + sequence)."""
+    job_no = request.GET.get('job_no')
+    tb_name = request.GET.get('tb_name')
+    color = request.GET.get('color')
+    size = request.GET.get('size')
+    seq = request.GET.get('seq')
+    unit = (request.GET.get('unit') or '').strip()
+    lot = (request.GET.get('lot') or '').strip()
+
+    if not job_no or not tb_name or not color or size is None or not seq:
+        return JsonResponse({"error": "job_no, tb_name, color, size and seq are required"}, status=400)
+    if unit and not unit.isdigit():
+        return JsonResponse({"error": "unit must be a number"}, status=400)
+
+    # Same filters as get_dependency_pc production (size_data)
+    qs = Assembly_data.objects.filter(job_no=job_no, tb_name=tb_name, color=color, size=size, seq=seq)
+    if unit:
+        qs = qs.filter(unit=int(unit))
+    if lot:
+        qs = qs.filter(lot=lot)
+
+    rows = list(qs.order_by('-date', '-id').values(
+        'id', 'date', 'unit', 'line', 'machine', 'bundle_id', 'bdl_no',
+        'pc', 'lot', 'emp_id', 'emp_type', 'entry_mode', 'unit_transfer',
+    ))
+
+    machine_ids = {int(r['machine']) for r in rows if str(r['machine'] or '').strip().isdigit()}
+    machine_names = dict(machine_details.objects.filter(id__in=machine_ids).values_list('id', 'Identity'))
+
+    emp_codes = {int(r['emp_id']) for r in rows if str(r['emp_id'] or '').strip().isdigit()}
+    emp_names = {
+        str(code): name
+        for code, name in Empwisesal.objects.using('main').filter(code__in=emp_codes).values_list('code', 'name')
+    } if emp_codes else {}
+
+    total_pc = 0
+    for r in rows:
+        machine = str(r['machine'] or '').strip()
+        r['machine_name'] = machine_names.get(int(machine), machine) if machine.isdigit() else machine
+        r['emp_name'] = emp_names.get(str(r['emp_id'] or '').strip(), '')
+        r['date'] = r['date'].strftime('%d-%m-%Y %I:%M %p') if r['date'] else ''
+        try:
+            total_pc += int(r['pc'] or 0)
+        except (TypeError, ValueError):
+            pass
+
+    return JsonResponse({
+        "job_no": job_no,
+        "tb_name": tb_name,
+        "color": color,
+        "size": size,
+        "seq": seq,
+        "total_pc": total_pc,
+        "data": rows,
+    })
+
+
+@api_view(['POST'])
+def stock_unit_transfer(request):
+    """Transfer stock bundles (all from one unit) to another unit / line.
+
+    Like SaveAssemblySelectionView: copies the bundle's Assembly_data rows of its
+    current unit (and the rows it received with its last transfer) into
+    bundle_transfer and marks those Assembly_data rows unit_transfer = 1.
+    """
+    data = request.data
+    job_no = str(data.get('job_no') or '').strip()
+    tb_name = str(data.get('tb_name') or '').strip()
+    color = str(data.get('color') or '').strip()
+    bundle_ids = list(dict.fromkeys(
+        str(bundle_id).strip()
+        for bundle_id in (data.get('bundle_ids') or [])
+        if str(bundle_id or '').strip()
+    ))
+
+    if not job_no or not tb_name or not color:
+        return Response({'error': 'job_no, tb_name and color are required.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not bundle_ids:
+        return Response({'error': 'Select at least one bundle.'}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        from_unit = int(data.get('from_unit'))
+        unit_id = int(data.get('unit_id'))
+        line_id = int(data.get('line_id'))
+    except (TypeError, ValueError):
+        return Response({'error': 'Valid from unit, unit and line are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    target_unit = Unit.objects.filter(pk=unit_id).first()
+    if not target_unit:
+        return Response({'error': 'Selected unit was not found.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not Line.objects.filter(pk=line_id, unit_id=unit_id).exists():
+        return Response({'error': 'Selected line does not belong to the selected unit.'}, status=status.HTTP_400_BAD_REQUEST)
+    from_unit_id, _ = get_transfer_unit_and_line(from_unit)
+
+    user = getattr(request, 'user', None)
+    user_id = user.id if user is not None and user.is_authenticated else data.get('user_id')
+    if not user_id:
+        return Response({'error': 'User is required.'}, status=status.HTTP_400_BAD_REQUEST)
+    permitted = user_unit_permission.objects.filter(
+        user_id=user_id, app='live_app', unit_id=from_unit_id
+    ).exists() if from_unit_id else False
+    if not permitted:
+        return Response(
+            {'error': f'You do not have Live App permission for Unit {from_unit}.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    if from_unit_id == target_unit.id:
+        return Response({'error': f'Bundles are already in Unit {from_unit}. Select another unit.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    at_supplier = bundles_at_supplier(job_no, tb_name, color, bundle_ids)
+    if at_supplier:
+        return Response(
+            {'error': 'Bundles are with an out supplier: ' + ', '.join(sorted(at_supplier))},
+            status=status.HTTP_400_BAD_REQUEST,
+        )
+
+    with transaction.atomic():
+        rows = list(
+            Assembly_data.objects.select_for_update().filter(
+                job_no=job_no,
+                tb_name=tb_name,
+                color=color,
+                bundle_id__in=bundle_ids,
+            ).order_by('id')
+        )
+        latest_row = {}
+        for row in rows:
+            latest_row[row.bundle_id] = row
+        latest_transfers = latest_bundle_transfers(job_no, tb_name, color, bundle_ids)
+
+        # Current unit: the transferred unit when the latest scan row was transferred,
+        # otherwise the unit of the latest scan.
+        current_unit = {}
+        for bundle_id in bundle_ids:
+            row = latest_row.get(bundle_id)
+            transfer = latest_transfers.get(bundle_id)
+            if row is not None and row.unit_transfer and transfer and transfer[1] is not None:
+                current_unit[bundle_id] = transfer[1]
+            elif row is not None:
+                current_unit[bundle_id] = row.unit
+
+        missing = [bundle_id for bundle_id in bundle_ids if bundle_id not in current_unit]
+        if missing:
+            return Response({'error': 'Bundles not found: ' + ', '.join(missing)}, status=status.HTTP_404_NOT_FOUND)
+        other_unit = [bundle_id for bundle_id in bundle_ids if current_unit[bundle_id] != from_unit]
+        if other_unit:
+            return Response(
+                {'error': f'Only Unit {from_unit} bundles can be transferred together. Other unit bundles: ' + ', '.join(other_unit)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        # Rows scanned in the current unit ...
+        scanned_rows = [row for row in rows if row.unit == from_unit and not row.unit_transfer]
+        # ... plus the history the bundle brought with its latest transfer into this unit,
+        # so the next unit still knows the processes that were already done.
+        received_rows = []
+        if from_unit_id is not None:
+            received = {}
+            for row in bundle_transfer.objects.select_for_update().filter(
+                job_no=job_no,
+                tb_name=tb_name,
+                color=color,
+                unit=from_unit_id,
+                bundle_id__in=bundle_ids,
+            ).order_by('id'):
+                received.setdefault(row.bundle_id, []).append(row)
+            for bundle_rows in received.values():
+                latest_date = max(row.date for row in bundle_rows)
+                received_rows.extend(row for row in bundle_rows if row.date == latest_date)
+
+        source_rows = received_rows + scanned_rows
+        empty = [bundle_id for bundle_id in bundle_ids if not any(row.bundle_id == bundle_id for row in source_rows)]
+        if empty:
+            return Response({'error': 'No data to transfer for bundles: ' + ', '.join(empty)}, status=status.HTTP_409_CONFLICT)
+
+        transfer_time = timezone.now()
+        bundle_transfer.objects.bulk_create([
+            bundle_transfer(
+                unit=unit_id,
+                line=line_id,
+                job_no=row.job_no,
+                tb_id=row.tb_id,
+                tb_name=row.tb_name,
+                machine=row.machine,
+                seq=row.seq,
+                date=transfer_time,
+                bundle_id=row.bundle_id,
+                bdl_no=row.bdl_no,
+                mbud=row.mbud,
+                size=row.size,
+                size_id=row.size_id,
+                color=row.color,
+                pc=row.pc,
+                entry_date=transfer_time,
+                lot=row.lot,
+                emp_id=row.emp_id,
+            )
+            for row in source_rows
+        ])
+        if scanned_rows:
+            Assembly_data.objects.filter(id__in=[row.id for row in scanned_rows]).update(unit_transfer=True)
+
+    return Response({
+        'success': True,
+        'message': f'{len(bundle_ids)} bundle(s) transferred to {target_unit.name}.',
+        'bundles': len(bundle_ids),
+        'rows': len(source_rows),
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['GET'])
+def stock_supplier_bundles(request):
+    """Bundles given to out suppliers, newest first.
+
+    Optional filters: job_no, tb_name, color (exact) and status = with
+    (still with the supplier), returned, or all (default).
+    """
+    query = bundle_transfer_supplier.objects.all()
+    for field in ('job_no', 'tb_name', 'color'):
+        value = str(request.GET.get(field) or '').strip()
+        if value:
+            query = query.filter(**{field: value})
+
+    status_filter = str(request.GET.get('status') or 'all').strip().lower()
+    if status_filter == 'with':
+        query = query.filter(status=False)
+    elif status_filter == 'returned':
+        query = query.filter(status=True)
+    elif status_filter != 'all':
+        return Response({'error': 'status must be with, returned or all.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    rows = query.order_by('-date', '-id').values(
+        'id', 'supplier_id', 'supplier_name', 'unit', 'job_no', 'tb_name', 'color', 'process', 'date',
+        'bundle_id', 'bdl_no', 'size', 'lot', 'pc', 'status',
+    )
+    return Response(list(rows), status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+def stock_supplier_transfer(request):
+    """Send stock bundles (all from one unit) to an out supplier.
+
+    Saves one bundle_transfer_supplier row per bundle (status False = with the
+    supplier) and marks the bundles' Assembly_data rows supplier_transfer = 1.
+    bundle_transfer is not changed; the stock page hides bundles that are with a
+    supplier.
+    """
+    data = request.data
+    job_no = str(data.get('job_no') or '').strip()
+    tb_name = str(data.get('tb_name') or '').strip()
+    color = str(data.get('color') or '').strip()
+
+    bundle_process = {}
+    for item in data.get('bundles') or []:
+        if not isinstance(item, dict):
+            continue
+        bundle_id = str(item.get('bundle_id') or '').strip()
+        if bundle_id and bundle_id not in bundle_process:
+            bundle_process[bundle_id] = str(item.get('process') or '').strip()
+    bundle_ids = list(bundle_process)
+
+    if not job_no or not tb_name or not color:
+        return Response({'error': 'job_no, tb_name and color are required.'}, status=status.HTTP_400_BAD_REQUEST)
+    if not bundle_ids:
+        return Response({'error': 'Select at least one bundle.'}, status=status.HTTP_400_BAD_REQUEST)
+    no_process = [bundle_id for bundle_id, process in bundle_process.items() if not process]
+    if no_process:
+        return Response({'error': 'Process is missing for bundles: ' + ', '.join(no_process)}, status=status.HTTP_400_BAD_REQUEST)
+    try:
+        from_unit = int(data.get('from_unit'))
+        supplier_id = int(data.get('supplier_id'))
+    except (TypeError, ValueError):
+        return Response({'error': 'Valid from unit and supplier are required.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    supplier = Out_Supplier.objects.filter(pk=supplier_id).first()
+    if not supplier:
+        return Response({'error': 'Selected supplier was not found.'}, status=status.HTTP_400_BAD_REQUEST)
+    from_unit_id, _ = get_transfer_unit_and_line(from_unit)
+
+    user = getattr(request, 'user', None)
+    user_id = user.id if user is not None and user.is_authenticated else data.get('user_id')
+    if not user_id:
+        return Response({'error': 'User is required.'}, status=status.HTTP_400_BAD_REQUEST)
+    permitted = user_unit_permission.objects.filter(
+        user_id=user_id, app='live_app', unit_id=from_unit_id
+    ).exists() if from_unit_id else False
+    if not permitted:
+        return Response(
+            {'error': f'You do not have Live App permission for Unit {from_unit}.'},
+            status=status.HTTP_403_FORBIDDEN,
+        )
+
+    with transaction.atomic():
+        # Locks the bundles' scan rows so the same bundle cannot be sent twice at once.
+        rows = list(
+            Assembly_data.objects.select_for_update().filter(
+                job_no=job_no,
+                tb_name=tb_name,
+                color=color,
+                bundle_id__in=bundle_ids,
+            ).order_by('id')
+        )
+        latest_row = {}
+        for row in rows:
+            latest_row[row.bundle_id] = row
+        latest_transfers = latest_bundle_transfers(job_no, tb_name, color, bundle_ids)
+
+        current_unit = {}
+        for bundle_id, row in latest_row.items():
+            transfer = latest_transfers.get(bundle_id)
+            if row.unit_transfer and transfer and transfer[1] is not None:
+                current_unit[bundle_id] = transfer[1]
+            else:
+                current_unit[bundle_id] = row.unit
+
+        missing = [bundle_id for bundle_id in bundle_ids if bundle_id not in current_unit]
+        if missing:
+            return Response({'error': 'Bundles not found: ' + ', '.join(missing)}, status=status.HTTP_404_NOT_FOUND)
+        other_unit = [bundle_id for bundle_id in bundle_ids if current_unit[bundle_id] != from_unit]
+        if other_unit:
+            return Response(
+                {'error': f'Only Unit {from_unit} bundles can be sent together. Other unit bundles: ' + ', '.join(other_unit)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        at_supplier = bundles_at_supplier(job_no, tb_name, color, bundle_ids)
+        if at_supplier:
+            return Response(
+                {'error': 'Bundles are already with an out supplier: ' + ', '.join(sorted(at_supplier))},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        transfer_time = timezone.now()
+        supplier_name = str(supplier.supplier_name or '')[:50]
+        bundle_transfer_supplier.objects.bulk_create([
+            bundle_transfer_supplier(
+                supplier_id=supplier.id,
+                supplier_name=supplier_name,
+                unit=from_unit,
+                job_no=job_no,
+                tb_name=latest_row[bundle_id].tb_name,
+                tb_id=latest_row[bundle_id].tb_id,
+                mbud=latest_row[bundle_id].mbud or '',
+                process=bundle_process[bundle_id][:500],
+                date=transfer_time,
+                bundle_id=bundle_id,
+                bdl_no=latest_row[bundle_id].bdl_no or '',
+                size=latest_row[bundle_id].size or '',
+                size_id=latest_row[bundle_id].size_id,
+                color=latest_row[bundle_id].color,
+                pc=latest_row[bundle_id].pc or '',
+                lot=latest_row[bundle_id].lot or '',
+                status=False,
+            )
+            for bundle_id in bundle_ids
+        ])
+
+        # Mark the bundle's scan rows of its current unit supplier_transfer = 1 (like
+        # unit_transfer for unit transfers); a bundle not yet scanned in this unit
+        # (received by transfer) gets its latest scan row marked.
+        marked_ids = set()
+        for bundle_id in bundle_ids:
+            unit_rows = [
+                row.id for row in rows
+                if row.bundle_id == bundle_id and row.unit == from_unit and not row.unit_transfer
+            ]
+            marked_ids.update(unit_rows or [latest_row[bundle_id].id])
+        Assembly_data.objects.filter(id__in=marked_ids).update(supplier_transfer=True)
+
+    return Response({
+        'success': True,
+        'message': f'{len(bundle_ids)} bundle(s) sent to {supplier.supplier_name}.',
+        'bundles': len(bundle_ids),
+    }, status=status.HTTP_200_OK)
+
 
 @api_view(['GET'])
 def bundle_detail_api(request):

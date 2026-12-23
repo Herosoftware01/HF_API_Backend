@@ -54,6 +54,7 @@ class Assembly_data(models.Model):
     emp_id = models.CharField(max_length=20)
     entry_mode = models.CharField(max_length=20, blank=True, null=True)
     unit_transfer = models.BooleanField(default=False)
+    supplier_transfer = models.BooleanField(default=False)
     edit_data = models.BooleanField(default=False)
     allocate_id = models.IntegerField()
     emp_type = models.CharField(max_length=10)
@@ -80,6 +81,7 @@ class bundle_transfer(models.Model):
     entry_date = models.DateTimeField()
     lot = models.CharField(max_length=50)
     emp_id = models.CharField(max_length=20, blank=True, null=True)
+    weight = models.DecimalField(max_digits=18, decimal_places=2, blank=True, null=True)
 
 
 class dependency(models.Model):
@@ -648,3 +650,25 @@ class VwUnitattSalaryDetails(models.Model):
         managed = False
         db_table = 'vw_Unitatt_Salary_Details'
 
+
+class bundle_transfer_supplier(models.Model):
+    id = models.AutoField(primary_key=True)
+    supplier_id = models.IntegerField()
+    supplier_name = models.CharField(max_length=50)
+    unit = models.IntegerField()
+    job_no = models.CharField(max_length=50)
+    tb_name = models.CharField(max_length=100)
+    tb_id = models.IntegerField()
+    mbud = models.CharField(max_length=50)
+    process = models.CharField(max_length=500)
+    date = models.DateTimeField()
+    bundle_id = models.CharField(max_length=50)
+    bdl_no = models.CharField(max_length=50)
+    size = models.CharField(max_length=50)
+    size_id = models.IntegerField()
+    color = models.CharField(max_length=100)
+    pc = models.CharField(max_length=50)
+    lot = models.CharField(max_length=50)
+    status = models.BooleanField(default=False)
+    weight = models.DecimalField(max_digits=18, decimal_places=2, blank=True, null=True)
+    
