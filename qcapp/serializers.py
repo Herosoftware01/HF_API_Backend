@@ -4,7 +4,7 @@ from datetime import date
 from django.utils import timezone
 from django.db.models import Sum
 
-from .models import QcAdminMistake,cut_sample_data_final,sequency_data,Cont_employee,Needle_change,Unit, Line, MachineAllocation, machine_details, emp_allocate,Empwisesal,VueProcessSequence
+from .models import QcAdminMistake,cut_sample_data_final,sequency_data,Cont_employee,Needle_change,Unit, Line, MachineAllocation, machine_details, emp_allocate,emp_online_offline_data,Empwisesal,VueProcessSequence
 
 
 # class QcAdminMistakeSerializer(serializers.ModelSerializer):
@@ -122,6 +122,18 @@ class MachineAllocationSerializer(serializers.ModelSerializer):
             else:
                 emp_type = 'C'
 
+        # Online / offline changes of this allocation, oldest first
+        status_history = [
+            {
+                "status": "online" if row["is_online"] else "offline",
+                "date": row["date"],
+            }
+            for row in emp_online_offline_data.objects
+            .filter(allocate_id=latest_emp.id)
+            .order_by("date", "id")
+            .values("is_online", "date")
+        ]
+
         return [
             {
                 "allocation_id": latest_emp.id,
@@ -130,6 +142,8 @@ class MachineAllocationSerializer(serializers.ModelSerializer):
                 "status": latest_emp.status,
                 "photo":photo_url,
                 "emp_type": emp_type,
+                "allocated_at": latest_emp.date,
+                "status_history": status_history,
             }
         ]
     

@@ -10,7 +10,7 @@ from rest_framework.views import APIView
 from zoneinfo import ZoneInfo
 from rest_framework.response import Response
 from rest_framework import status, permissions
-from .models import QcAdminMistake,MeasurementMas,defect_code, defect_list,MasContract,ViewPlandetailsWithratio,ViewCuttingMeasurmentpending,MmstAssign,MeasurementData,MeasurementEntry,cut_sample_data_final,Cont_employee,sequency_data,cut_sample_data,cut_sample_data_final,VueUser,Unit,Needle_change,Line,roving_qc_mistake,qc_piece_final, MachineAllocation, machine_details, emp_allocate, Empwisesal, VueProcessSequence,qc_hourly_approval,VueUloginRole,QcHourlyApproval 
+from .models import QcAdminMistake,MeasurementMas,defect_code, defect_list,MasContract,ViewPlandetailsWithratio,ViewCuttingMeasurmentpending,MmstAssign,MeasurementData,MeasurementEntry,cut_sample_data_final,Cont_employee,sequency_data,cut_sample_data,cut_sample_data_final,VueUser,Unit,Needle_change,Line,roving_qc_mistake,qc_piece_final, MachineAllocation, machine_details, emp_allocate, emp_online_offline_data, Empwisesal, VueProcessSequence,qc_hourly_approval,VueUloginRole,QcHourlyApproval 
 from .serializers import QcAdminMistakeSerializer,UnitSerializer,MachineTrasnsferSerializer,MachineSerializer,LineSerializer, MachineAllocationSerializer, VueProcessSequenceSerializer
 from collections import defaultdict
 from django.utils.timezone import now
@@ -968,6 +968,22 @@ def resolve_emp_type(emp_code, given=None):
     return given if given in ('S', 'C') else 'S'
 
 
+def log_online_offline(allocation_ids, is_online):
+    """Record each online/offline change of an emp_allocate row."""
+    if not allocation_ids:
+        return
+    when = timezone.now()
+    emp_online_offline_data.objects.bulk_create([
+        emp_online_offline_data(
+            allocate_id=allocation_id,
+            is_online=bool(is_online),
+            is_offline=not is_online,
+            date=when,
+        )
+        for allocation_id in allocation_ids
+    ])
+
+
 class EmpAllocateAPIView(APIView):
 
     def post(self, request):
@@ -1100,8 +1116,13 @@ class EmpAllocateAPIView(APIView):
                     status=404
                 )
 
-            allocation.status = bool(int(status))
-            allocation.save(update_fields=["status"])
+            new_status = bool(int(status))
+            with transaction.atomic():
+                changed = allocation.status != new_status
+                allocation.status = new_status
+                allocation.save(update_fields=["status"])
+                if changed:
+                    log_online_offline([allocation.id], new_status)
 
             return Response({
                 "message": "Status updated successfully",
@@ -1176,20 +1197,27 @@ class EmpAllocateAPIView(APIView):
                 status=400
             )
 
-        emp_allocate.objects.filter(
-            emp_code=emp_code,
+        with transaction.atomic():
+            return self._create_allocation(
+                emp_code, machine_id, unit, line, jobno, top_bottom, sequence,
+                selected_date, allocation_time, emp_data, data,
+            )
+
+    def _create_allocation(
+        self, emp_code, machine_id, unit, line, jobno, top_bottom, sequence,
+        selected_date, allocation_time, emp_data, data,
+    ):
+        # Rows going offline because this employee or machine is moved
+        going_offline = emp_allocate.objects.filter(
             date__date=selected_date,
             line=line,
             unit=unit,
             status=True,
-        ).update(status=False)
-        emp_allocate.objects.filter(
-            machine_id=machine_id,
-            date__date=selected_date,
-            line=line,
-            unit=unit,
-            status=True,
-        ).update(status=False)
+        ).filter(Q(emp_code=emp_code) | Q(machine_id=machine_id))
+        offline_ids = list(going_offline.values_list("id", flat=True))
+        if offline_ids:
+            emp_allocate.objects.filter(id__in=offline_ids).update(status=False)
+            log_online_offline(offline_ids, False)
 
         # -------------------------
         # ALWAYS CREATE NEW ROW
@@ -1235,6 +1263,8 @@ class EmpAllocateAPIView(APIView):
 
         if sequence_objects:
             sequency_data.objects.bulk_create(sequence_objects)
+
+        log_online_offline([allocation.id], True)
 
         return Response({
             "message": "Saved successfully",

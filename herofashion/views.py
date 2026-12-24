@@ -15,6 +15,7 @@ from django.conf import settings
 import random
 from django.template.loader import render_to_string # New import
 from django.utils.html import strip_tags # New import
+from qcapp.models import VueUser
 
 User = get_user_model()
 
@@ -228,8 +229,36 @@ class SidebarView(APIView):
 # 1️⃣ User List API
 class UserListAPI(generics.ListAPIView):
     queryset = User.objects.all()
+
     serializer_class = UserSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        rows = response.data.get("results", response.data) if isinstance(response.data, dict) else response.data
+
+        # Blank first_name -> VueUser.name where username matches VueUser.code
+        missing_codes = {
+            int(str(row.get("username") or "").strip())
+            for row in rows
+            if not str(row.get("first_name") or "").strip()
+            and str(row.get("username") or "").strip().isdigit()
+        }
+        names = {}
+        if missing_codes:
+            names = {
+                code: (name or "").strip()
+                for code, name in VueUser.objects.using("main")
+                .filter(code__in=missing_codes)
+                .values_list("code", "name")
+            }
+
+        for row in rows:
+            if str(row.get("first_name") or "").strip():
+                continue
+            username = str(row.get("username") or "").strip()
+            row["first_name"] = names.get(int(username), "") if username.isdigit() else ""
+        return response
 
 # 2️⃣ User Menu Permissions API
 class UserMenuPermissionAPI(generics.ListAPIView):
