@@ -86,3 +86,14 @@ class ProcessMasterdata(models.Model):
 
     class Meta:
         db_table = 'Process_Masterdata'
+
+class Out_Supplier(models.Model):
+    id = models.AutoField(primary_key=True)
+    supplier_name = models.CharField(max_length=100)
+    supplier_address = models.TextField()
+    supplier_contact = models.CharField(max_length=100, blank=True, null=True)
+    supplier_email = models.EmailField(null=True, blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        db_table = 'Out_Supplier'
