@@ -5585,6 +5585,26 @@ def get_production_details(request):
     })
 
 
+def parse_transfer_weight(value):
+    """Weight (kg) entered for a stock transfer: required, > 0, 2 decimals.
+
+    Returns (weight, error).
+    """
+    text = str(value if value is not None else '').strip()
+    if not text:
+        return None, 'Weight is required.'
+    try:
+        weight = Decimal(text)
+    except (InvalidOperation, TypeError, ValueError):
+        return None, 'Weight must be a number.'
+    if not weight.is_finite() or weight <= 0:
+        return None, 'Weight must be greater than 0.'
+    weight = weight.quantize(Decimal('0.01'), rounding=ROUND_HALF_UP)
+    if weight >= Decimal('10000000000000000'):
+        return None, 'Weight is too large.'
+    return weight, None
+
+
 @api_view(['POST'])
 def stock_unit_transfer(request):
     """Transfer stock bundles (all from one unit) to another unit / line.
@@ -5613,6 +5633,9 @@ def stock_unit_transfer(request):
         line_id = int(data.get('line_id'))
     except (TypeError, ValueError):
         return Response({'error': 'Valid from unit, unit and line are required.'}, status=status.HTTP_400_BAD_REQUEST)
+    weight, weight_error = parse_transfer_weight(data.get('weight'))
+    if weight_error:
+        return Response({'error': weight_error}, status=status.HTTP_400_BAD_REQUEST)
 
     target_unit = Unit.objects.filter(pk=unit_id).first()
     if not target_unit:
@@ -5724,6 +5747,7 @@ def stock_unit_transfer(request):
                 entry_date=transfer_time,
                 lot=row.lot,
                 emp_id=row.emp_id,
+                weight=weight,
             )
             for row in source_rows
         ])
@@ -5761,7 +5785,7 @@ def stock_supplier_bundles(request):
 
     rows = query.order_by('-date', '-id').values(
         'id', 'supplier_id', 'supplier_name', 'unit', 'job_no', 'tb_name', 'color', 'process', 'date',
-        'bundle_id', 'bdl_no', 'size', 'lot', 'pc', 'status',
+        'bundle_id', 'bdl_no', 'size', 'lot', 'pc', 'status', 'weight',
     )
     return Response(list(rows), status=status.HTTP_200_OK)
 
@@ -5770,7 +5794,8 @@ def stock_supplier_bundles(request):
 def stock_supplier_transfer(request):
     """Send stock bundles (all from one unit) to an out supplier.
 
-    Saves one bundle_transfer_supplier row per bundle (status False = with the
+    Saves one bundle_transfer_supplier row per bundle, its selected processes comma
+    separated in process (status False = with the
     supplier) and marks the bundles' Assembly_data rows supplier_transfer = 1.
     bundle_transfer is not changed; the stock page hides bundles that are with a
     supplier.
@@ -5780,13 +5805,20 @@ def stock_supplier_transfer(request):
     tb_name = str(data.get('tb_name') or '').strip()
     color = str(data.get('color') or '').strip()
 
+    # bundle_id -> stock processes the supplier will do ("processes" list, or a single "process").
     bundle_process = {}
     for item in data.get('bundles') or []:
         if not isinstance(item, dict):
             continue
         bundle_id = str(item.get('bundle_id') or '').strip()
-        if bundle_id and bundle_id not in bundle_process:
-            bundle_process[bundle_id] = str(item.get('process') or '').strip()
+        if not bundle_id or bundle_id in bundle_process:
+            continue
+        processes = item.get('processes')
+        if not isinstance(processes, list):
+            processes = [item.get('process')]
+        bundle_process[bundle_id] = list(dict.fromkeys(
+            str(process or '').strip() for process in processes if str(process or '').strip()
+        ))
     bundle_ids = list(bundle_process)
 
     if not job_no or not tb_name or not color:
@@ -5801,6 +5833,9 @@ def stock_supplier_transfer(request):
         supplier_id = int(data.get('supplier_id'))
     except (TypeError, ValueError):
         return Response({'error': 'Valid from unit and supplier are required.'}, status=status.HTTP_400_BAD_REQUEST)
+    weight, weight_error = parse_transfer_weight(data.get('weight'))
+    if weight_error:
+        return Response({'error': weight_error}, status=status.HTTP_400_BAD_REQUEST)
 
     supplier = Out_Supplier.objects.filter(pk=supplier_id).first()
     if not supplier:
@@ -5861,6 +5896,7 @@ def stock_supplier_transfer(request):
 
         transfer_time = timezone.now()
         supplier_name = str(supplier.supplier_name or '')[:50]
+        # One row per bundle; its selected processes are saved comma separated ("A,B").
         bundle_transfer_supplier.objects.bulk_create([
             bundle_transfer_supplier(
                 supplier_id=supplier.id,
@@ -5870,7 +5906,7 @@ def stock_supplier_transfer(request):
                 tb_name=latest_row[bundle_id].tb_name,
                 tb_id=latest_row[bundle_id].tb_id,
                 mbud=latest_row[bundle_id].mbud or '',
-                process=bundle_process[bundle_id][:500],
+                process=','.join(bundle_process[bundle_id])[:500],
                 date=transfer_time,
                 bundle_id=bundle_id,
                 bdl_no=latest_row[bundle_id].bdl_no or '',
@@ -5880,6 +5916,7 @@ def stock_supplier_transfer(request):
                 pc=latest_row[bundle_id].pc or '',
                 lot=latest_row[bundle_id].lot or '',
                 status=False,
+                weight=weight,
             )
             for bundle_id in bundle_ids
         ])
@@ -5900,6 +5937,118 @@ def stock_supplier_transfer(request):
         'success': True,
         'message': f'{len(bundle_ids)} bundle(s) sent to {supplier.supplier_name}.',
         'bundles': len(bundle_ids),
+    }, status=status.HTTP_200_OK)
+
+
+@api_view(['POST'])
+def stock_supplier_inward(request):
+    """Receive a bundle back from an out supplier (Supplier Stock > Inward).
+
+    For the bundle_transfer_supplier row (status False = with the supplier):
+      * the bundle's Assembly_data rows sent to the supplier (supplier_transfer = 1)
+        get inward_status = 1;
+      * one Assembly_data row is saved per confirmed process, with the supplier
+        name in machine and emp_id (inward_status = 1, entry_mode 'inward');
+      * the row's status becomes True (returned).
+    """
+    data = request.data
+    try:
+        transfer_id = int(data.get('id'))
+    except (TypeError, ValueError):
+        return Response({'error': 'Select a bundle to inward.'}, status=status.HTTP_400_BAD_REQUEST)
+    processes = data.get('processes')
+    if not isinstance(processes, list):
+        processes = []
+    processes = list(dict.fromkeys(
+        str(process or '').strip() for process in processes if str(process or '').strip()
+    ))
+    if not processes:
+        return Response({'error': 'Confirm at least one process.'}, status=status.HTTP_400_BAD_REQUEST)
+
+    with transaction.atomic():
+        record = bundle_transfer_supplier.objects.select_for_update().filter(pk=transfer_id).first()
+        if not record:
+            return Response({'error': 'Supplier bundle not found.'}, status=status.HTTP_404_NOT_FOUND)
+        if record.status:
+            return Response({'error': f'Bundle {record.bdl_no or record.bundle_id} is already inwarded.'}, status=status.HTTP_409_CONFLICT)
+
+        sent = split_process_descriptions(record.process)
+        sent_by_key = {process.casefold(): process for process in sent}
+        unknown = [process for process in processes if process.casefold() not in sent_by_key]
+        if unknown:
+            return Response(
+                {'error': 'Not sent to the supplier for this bundle: ' + ', '.join(unknown)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        processes = [sent_by_key[process.casefold()] for process in processes]
+
+        rows = list(
+            Assembly_data.objects.select_for_update().filter(
+                job_no=record.job_no,
+                tb_name=record.tb_name,
+                color=record.color,
+                bundle_id=record.bundle_id,
+            ).order_by('id')
+        )
+        done = {
+            description.casefold()
+            for row in rows
+            if not row.edit_data
+            for description in split_process_descriptions(row.seq)
+        }
+        already = [process for process in processes if process.casefold() in done]
+        if already:
+            return Response(
+                {'error': 'Already scanned for this bundle: ' + ', '.join(already)},
+                status=status.HTTP_409_CONFLICT,
+            )
+
+        # Line: the bundle's latest scan in the unit it was sent from.
+        unit_rows = [row for row in rows if row.unit == record.unit]
+        source = (unit_rows or rows or [None])[-1]
+        supplier_name = str(record.supplier_name or '')[:50]
+        entry_date = timezone.now()
+
+        sent_row_ids = [row.id for row in rows if row.supplier_transfer and not row.inward_status]
+        if sent_row_ids:
+            Assembly_data.objects.filter(id__in=sent_row_ids).update(inward_status=True)
+
+        Assembly_data.objects.bulk_create([
+            Assembly_data(
+                unit=record.unit,
+                line=source.line if source else 0,
+                job_no=record.job_no,
+                tb_id=record.tb_id,
+                tb_name=record.tb_name,
+                machine=supplier_name,
+                seq=process,
+                date=entry_date,
+                bundle_id=record.bundle_id,
+                bdl_no=record.bdl_no,
+                mbud=record.mbud,
+                size=record.size,
+                size_id=record.size_id,
+                color=record.color,
+                pc=record.pc,
+                entry_date=entry_date,
+                scan=False,
+                lot=record.lot,
+                emp_id=supplier_name,
+                entry_mode='inward',
+                allocate_id=0,
+                emp_type='SUP',
+                inward_status=True,
+            )
+            for process in processes
+        ])
+
+        record.status = True
+        record.save(update_fields=['status'])
+
+    return Response({
+        'success': True,
+        'message': f'Bundle {record.bdl_no or record.bundle_id} inwarded from {record.supplier_name}: ' + ','.join(processes),
+        'processes': processes,
     }, status=status.HTTP_200_OK)
 
 

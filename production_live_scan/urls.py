@@ -83,6 +83,7 @@ urlpatterns = [
     path('stock-unit-transfer/',views.stock_unit_transfer,name='stock_unit_transfer'),
     path('stock-supplier-transfer/',views.stock_supplier_transfer,name='stock_supplier_transfer'),
     path('stock-supplier-bundles/',views.stock_supplier_bundles,name='stock_supplier_bundles'),
+    path('stock-supplier-inward/',views.stock_supplier_inward,name='stock_supplier_inward'),
     path('elastic/orders/',
          views.elastic_order_list),
 

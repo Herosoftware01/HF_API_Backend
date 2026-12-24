@@ -51,13 +51,15 @@ class Assembly_data(models.Model):
     entry_date = models.DateTimeField()
     scan = models.BooleanField(default=False)
     lot = models.CharField(max_length=50)
-    emp_id = models.CharField(max_length=20)
+    emp_id = models.CharField(max_length=50)
     entry_mode = models.CharField(max_length=20, blank=True, null=True)
     unit_transfer = models.BooleanField(default=False)
     supplier_transfer = models.BooleanField(default=False)
     edit_data = models.BooleanField(default=False)
     allocate_id = models.IntegerField()
     emp_type = models.CharField(max_length=10)
+    inward_status = models.BooleanField(default=False)
+    
     # process_des = models.CharField(max_length=500)
 
 
