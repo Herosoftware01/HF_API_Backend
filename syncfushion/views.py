@@ -950,9 +950,8 @@ def Order_Images(request):
             grouped_data[key]['fabric_rgb'] = []
 
             # Remove original RGB fields
-            grouped_data[key].pop('c1_rgb', None)
-            grouped_data[key].pop('c2_rgb', None)
-            grouped_data[key].pop('rgb', None)
+            for field in ['c1_rgb', 'c2_rgb', 'c3_rgb', 'c4_rgb', 'c5_rgb', 'rgb', 'colour', 'red', 'green', 'blue']:
+                grouped_data[key].pop(field, None)
 
         group = grouped_data[key]
 
@@ -976,8 +975,8 @@ def Order_Images(request):
                 if image_obj not in group[field]:
                     group[field].append(image_obj)
 
-        # Print RGB: c1_rgb + c2_rgb
-        for field in ['c1_rgb', 'c2_rgb']:
+        # Print RGB
+        for field in ['c1_rgb', 'c2_rgb', 'c3_rgb', 'c4_rgb', 'c5_rgb']:
             rgb_value = obj.get(field)
 
             if rgb_value and rgb_value not in group['print_rgb']:
@@ -986,8 +985,124 @@ def Order_Images(request):
         # Fabric RGB
         rgb_value = obj.get('rgb')
 
-        if rgb_value and rgb_value not in group['fabric_rgb']:
-            group['fabric_rgb'].append(rgb_value)
+        if rgb_value:
+            fabric_obj = {
+                'hex': rgb_value,
+                'colour': obj.get('colour'),
+                'rgb': ', '.join(str(obj.get(field) or 0) for field in ['red', 'green', 'blue'])
+            }
+
+            if fabric_obj not in group['fabric_rgb']:
+                group['fabric_rgb'].append(fabric_obj)
+
+    data = list(grouped_data.values())
+
+    return JsonResponse(data, safe=False)
+
+
+def Order_Images_Combo(request):
+    queryset = list(
+        OrderImages.objects.using('main').all().values()
+    )
+
+    image_fields = [
+        'topbot_img', 'mes_img', 'set_img', 'aop_img',
+        'prn_img', 'plt_img', 'tb_img', 'ind_img'
+    ]
+
+    group_fields = ['jobno']
+    grouped_data = OrderedDict()
+
+    for obj in queryset:
+        key = tuple(obj.get(field) for field in group_fields)
+
+        if key not in grouped_data:
+            grouped_data[key] = obj.copy()
+
+            # Remove parent-level fields
+            grouped_data[key].pop('part', None)
+            grouped_data[key].pop('clr', None)
+
+            # Initialize image arrays
+            for field in image_fields:
+                grouped_data[key][field] = []
+
+            # Initialize RGB arrays
+            grouped_data[key]['print_rgb'] = []
+            grouped_data[key]['fabric_rgb'] = []
+
+            # Remove original RGB fields
+            for field in [
+                'c1_rgb', 'c2_rgb', 'c3_rgb', 'c4_rgb',
+                'c5_rgb', 'rgb', 'colour',
+                'red', 'green', 'blue'
+            ]:
+                grouped_data[key].pop(field, None)
+
+        group = grouped_data[key]
+
+        # Image aggregation
+        for field in image_fields:
+            raw_path = obj.get(field)
+
+            if raw_path:
+                filename = raw_path.replace('\\', '/').split('/')[-1]
+
+                image_url = (
+                    f"https://hfapi.herofashion.com/order_images/{filename}"
+                )
+
+                clr = obj.get('clr')
+
+                if clr:
+                    # Find existing colour object
+                    colour_group = next(
+                        (
+                            item[clr]
+                            for item in group[field]
+                            if clr in item
+                        ),
+                        None
+                    )
+
+                    if colour_group is None:
+                        colour_group = []
+                        group[field].append({
+                            clr: colour_group
+                        })
+
+                    image_obj = {
+                        'part': obj.get('part'),
+                        'img': image_url
+                    }
+
+                    if image_obj not in colour_group:
+                        colour_group.append(image_obj)
+
+        # Print RGB
+        for field in [
+            'c1_rgb', 'c2_rgb', 'c3_rgb', 'c4_rgb', 'c5_rgb'
+        ]:
+            rgb_value = obj.get(field)
+
+            if rgb_value and rgb_value not in group['print_rgb']:
+                group['print_rgb'].append(rgb_value)
+
+        # Fabric RGB
+        rgb_value = obj.get('rgb')
+
+        if rgb_value:
+            fabric_obj = {
+                'hex': rgb_value,
+                'colour': obj.get('colour'),
+                'rgb': ', '.join(
+                    str(obj.get(field) or 0)
+                    for field in ['red', 'green', 'blue']
+                )
+            }
+
+            if fabric_obj not in group['fabric_rgb']:
+                group['fabric_rgb'].append(fabric_obj)
 
     data = list(grouped_data.values())
 
