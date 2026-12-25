@@ -65,7 +65,7 @@ class MachineAllocationSerializer(serializers.ModelSerializer):
                 return date.fromisoformat(str(selected_date))
             except ValueError:
                 pass
-        return timezone.localdate()
+        return timezone.now().date()
 
     def validate(self, data):
         if data.get('line') and data.get('unit') and data['line'].unit != data['unit']:

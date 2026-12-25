@@ -597,7 +597,7 @@ class MachineAllocationAPIView(APIView):
         selected_date = parse_date(request.GET.get("date", "") or "")
         if request.GET.get("date") and selected_date is None:
             return Response({"error": "date must use YYYY-MM-DD format"}, status=400)
-        selected_date = selected_date or timezone.localdate()
+        selected_date = selected_date or timezone.now().date()
 
         # Step 1: Get latest allocation id per machine
         latest_ids = MachineAllocation.objects.values('machine').annotate(
@@ -735,7 +735,7 @@ class EmployeeAPIView(APIView):
         selected_date = parse_date(request.query_params.get("date", "") or "")
         if request.query_params.get("date") and selected_date is None:
             return Response({"error": "date must use YYYY-MM-DD format"}, status=400)
-        selected_date = selected_date or timezone.localdate()
+        selected_date = selected_date or timezone.now().date()
         
         online_allocations = {}
         if include_online:
@@ -1071,7 +1071,7 @@ class EmpAllocateAPIView(APIView):
                 )
 
         else:
-            selected_date = timezone.localdate()
+            selected_date = timezone.now().date()
 
             allocation_time = (
                 timezone.localtime(timezone.now())
@@ -1216,8 +1216,8 @@ class EmpAllocateAPIView(APIView):
         ).filter(Q(emp_code=emp_code) | Q(machine_id=machine_id))
         offline_ids = list(going_offline.values_list("id", flat=True))
         if offline_ids:
+            # A new allocation is not an online/offline change: no history row.
             emp_allocate.objects.filter(id__in=offline_ids).update(status=False)
-            log_online_offline(offline_ids, False)
 
         # -------------------------
         # ALWAYS CREATE NEW ROW
@@ -1263,8 +1263,6 @@ class EmpAllocateAPIView(APIView):
 
         if sequence_objects:
             sequency_data.objects.bulk_create(sequence_objects)
-
-        log_online_offline([allocation.id], True)
 
         return Response({
             "message": "Saved successfully",

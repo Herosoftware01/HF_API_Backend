@@ -79,6 +79,7 @@ urlpatterns = [
     path('api/sequences/', GetSequencesView.as_view(), name='get-sequences'),
     path('api/assembly/save/', SaveAssemblySelectionView.as_view(), name='save-assembly'),
     path('get-dependency-pc/',views.get_dependency_pc,name='get_dependency_pc'),
+    path('order-stock-compare/', views.order_stock_compare, name='order_stock_compare'),
     path('production-details/', views.get_production_details, name='production_details'),
     path('stock-unit-transfer/',views.stock_unit_transfer,name='stock_unit_transfer'),
     path('stock-supplier-transfer/',views.stock_supplier_transfer,name='stock_supplier_transfer'),
