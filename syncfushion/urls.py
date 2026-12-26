@@ -55,5 +55,6 @@ urlpatterns = [
     path('cutbalpend/', views.CutBalpend, name='CutBalpend'),
     path('accpopend/', views.AccPoPend, name='AccPoPend'),
     path('order_images/', views.Order_Images, name='Order Images'),
-    path('order_images_combo/', views.Order_Images_Combo, name='Order Images Combo')
+    path('order_images_combo/', views.Order_Images_Combo, name='Order Images Combo'),
+    path('fabric-details/', views.FabricDetails, name='FabricDetails'),
 ]

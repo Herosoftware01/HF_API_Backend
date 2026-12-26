@@ -1107,3 +1107,15 @@ def Order_Images_Combo(request):
     data = list(grouped_data.values())
 
     return JsonResponse(data, safe=False)
+
+def FabricDetails(request):
+    
+    with connections['demo'].cursor() as cursor:
+        cursor.execute("EXEC usp_Fabric_Lot_SummaryNew")
+        columns = [column[0] for column in cursor.description]
+        rows = cursor.fetchall()
+
+    return JsonResponse(
+        [dict(zip(columns, row)) for row in rows],
+        safe=False,
+    )
