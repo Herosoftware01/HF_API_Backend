@@ -43,6 +43,7 @@ urlpatterns = [
     path("role-permission-summary/", RolePermissionSummaryAPI.as_view(), name="role-permission-summary"),
     path("role-submenu-permissions/", RoleSubMenuPermissionListCreateAPI.as_view(), name="role-submenu-permissions-list-create"),
     path("role-submenu-permissions/<int:pk>/", RoleSubMenuPermissionDetailAPI.as_view(), name="role-submenu-permissions-detail"),
+    path("submenu-all-roles/", SubMenuAllRolesPermissionAPI.as_view(), name="submenu-all-roles"),
 
 
     path('', views.index, name='index'),

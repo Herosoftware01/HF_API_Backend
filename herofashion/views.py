@@ -5,6 +5,7 @@ from rest_framework_simplejwt.views import TokenObtainPairView
 from .models import RoleSubMenuPermission,User,Role,RoleMenuPermission,Menu, SubMenu,LoginLog
 from .serializers import MyTokenSerializer,RoleSerializer,SubMenuSerializer,MenuSerializer,UserSerializer, RoleMenuPermissionSerializer, RoleSubMenuPermissionSerializer
 from collections import defaultdict
+from django.db import transaction
 from rest_framework import generics, permissions
 from rest_framework_simplejwt.tokens import RefreshToken
 from rest_framework import status
@@ -15,6 +16,7 @@ from django.conf import settings
 import random
 from django.template.loader import render_to_string # New import
 from django.utils.html import strip_tags # New import
+from qcapp.models import VueUser
 
 User = get_user_model()
 
@@ -228,8 +230,36 @@ class SidebarView(APIView):
 # 1️⃣ User List API
 class UserListAPI(generics.ListAPIView):
     queryset = User.objects.all()
+
     serializer_class = UserSerializer
     permission_classes = [permissions.IsAuthenticated]
+
+    def list(self, request, *args, **kwargs):
+        response = super().list(request, *args, **kwargs)
+        rows = response.data.get("results", response.data) if isinstance(response.data, dict) else response.data
+
+        # Blank first_name -> VueUser.name where username matches VueUser.code
+        missing_codes = {
+            int(str(row.get("username") or "").strip())
+            for row in rows
+            if not str(row.get("first_name") or "").strip()
+            and str(row.get("username") or "").strip().isdigit()
+        }
+        names = {}
+        if missing_codes:
+            names = {
+                code: (name or "").strip()
+                for code, name in VueUser.objects.using("main")
+                .filter(code__in=missing_codes)
+                .values_list("code", "name")
+            }
+
+        for row in rows:
+            if str(row.get("first_name") or "").strip():
+                continue
+            username = str(row.get("username") or "").strip()
+            row["first_name"] = names.get(int(username), "") if username.isdigit() else ""
+        return response
 
 # 2️⃣ User Menu Permissions API
 class UserMenuPermissionAPI(generics.ListAPIView):
@@ -351,6 +381,76 @@ class RolePermissionSummaryAPI(APIView):
         })
 
 # views.py
+class SubMenuAllRolesPermissionAPI(APIView):
+    """Give or take one submenu for every role at once.
+
+    GET  -> {"submenu_ids": [...]} submenus every role can already view.
+    POST {"grant": [submenu ids], "revoke": [submenu ids]}
+         grant : every role gets can_view on the submenu, and on its main menu,
+                 because the sidebar shows no submenu of a hidden main menu.
+         revoke: every role loses can_view on the submenu (main menus unchanged).
+    """
+    permission_classes = [permissions.IsAuthenticated]
+
+    def get(self, request):
+        role_count = Role.objects.count()
+        if not role_count:
+            return Response({"submenu_ids": []})
+        viewable = defaultdict(int)
+        for submenu_id in RoleSubMenuPermission.objects.filter(can_view=True).values_list("submenu_id", flat=True):
+            viewable[submenu_id] += 1
+        return Response({
+            "submenu_ids": sorted(sid for sid, count in viewable.items() if count >= role_count)
+        })
+
+    def post(self, request):
+        def ids(key):
+            raw = request.data.get(key) or []
+            if not isinstance(raw, list) or not all(str(v).isdigit() for v in raw):
+                raise ValueError(f"{key} must be a list of submenu ids")
+            return {int(v) for v in raw}
+
+        try:
+            grant, revoke = ids("grant"), ids("revoke")
+        except ValueError as exc:
+            return Response({"detail": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+        if grant & revoke:
+            return Response({"detail": "A submenu cannot be granted and revoked together."}, status=status.HTTP_400_BAD_REQUEST)
+
+        submenus = {s.id: s for s in SubMenu.objects.filter(id__in=grant | revoke)}
+        missing = (grant | revoke) - submenus.keys()
+        if missing:
+            return Response({"detail": f"Unknown submenu ids: {sorted(missing)}"}, status=status.HTTP_400_BAD_REQUEST)
+
+        role_ids = list(Role.objects.values_list("id", flat=True))
+        with transaction.atomic():
+            if grant:
+                existing = set(
+                    RoleSubMenuPermission.objects.filter(submenu_id__in=grant)
+                    .values_list("role_id", "submenu_id")
+                )
+                RoleSubMenuPermission.objects.filter(submenu_id__in=grant, can_view=False).update(can_view=True)
+                RoleSubMenuPermission.objects.bulk_create([
+                    RoleSubMenuPermission(role_id=r, submenu_id=s, can_view=True)
+                    for r in role_ids for s in grant if (r, s) not in existing
+                ])
+
+                menu_ids = {submenus[s].menu_id for s in grant}
+                existing_menus = set(
+                    RoleMenuPermission.objects.filter(menu_id__in=menu_ids)
+                    .values_list("role_id", "menu_id")
+                )
+                RoleMenuPermission.objects.filter(menu_id__in=menu_ids, can_view=False).update(can_view=True)
+                RoleMenuPermission.objects.bulk_create([
+                    RoleMenuPermission(role_id=r, menu_id=m, can_view=True)
+                    for r in role_ids for m in menu_ids if (r, m) not in existing_menus
+                ])
+            if revoke:
+                RoleSubMenuPermission.objects.filter(submenu_id__in=revoke).update(can_view=False)
+
+        return Response({"granted": sorted(grant), "revoked": sorted(revoke), "roles": len(role_ids)})
+
+
 class RoleMenuPermissionListCreateAPI(generics.ListCreateAPIView):
     queryset = RoleMenuPermission.objects.all()
     serializer_class = RoleMenuPermissionSerializer

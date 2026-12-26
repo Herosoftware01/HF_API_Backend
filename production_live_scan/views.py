@@ -4796,6 +4796,7 @@ class UserUnitPermissionListView(View):
 #         jobs = Assembly_data.objects.values_list('job_no',flat=True).distinct().order_by('job_no')
 #         return Response(list(jobs))
 
+
 class GetJobsView(APIView):
     def get(self, request):
         unit = request.GET.get('unit')
@@ -4806,6 +4807,7 @@ class GetJobsView(APIView):
             
         jobs = queryset.values_list('job_no', flat=True).distinct().order_by('job_no')
         return Response(list(jobs))
+    
 
 class GetTbNamesView(APIView):
     def get(self, request):
@@ -7502,7 +7504,7 @@ def _get_online_kgs_assign_context(machine_identity, unit_id, line_id, selected_
 
 def _get_kgs_assign_date(value):
     if not value:
-        return timezone.localdate()
+        return timezone.now().date()
     selected_date = parse_date(str(value))
     if selected_date is None:
         raise ValueError('Date must use YYYY-MM-DD format.')
@@ -8104,3 +8106,130 @@ def save_winding_entry(request):
 
 ############## End of Rip Entry API ##############
 
+
+
+############## Order Stock Compare (unit-wise) ##############
+
+@api_view(['GET'])
+def order_stock_compare(request):
+    """Unit-wise bundle stock per job / top-bottom / colour / lot.
+
+    Cutting Inward       : child stickers of master bundles received at the unit (mbappr = 1)
+    Inward Verification  : of those, stickers scanned at the unit (scan = '1')
+    Verification Pending : inward - verified
+    Line Input           : stickers scanned into a line (livescan = '1')
+    Balance Stock        : verified - line input
+
+    A sticker counts in its current unit (unit_id, which a unit transfer
+    changes) and otherwise in the unit of its delivery challan, so every
+    column of a sticker lands in the same unit and each row balances.
+    Optional filters: unit (unit code), job_no.
+    """
+    from django.db.models import Count
+    from bundle_tracking.models import TrsCdelPcs1, TrsCdelPcs21
+    from bundle_tracking.views import SYSTEM_START_DATE, _bundle_stickers
+
+    unit_filter = (request.GET.get('unit') or '').strip()
+    job_filter = (request.GET.get('job_no') or '').strip()
+    if unit_filter and not unit_filter.isdigit():
+        return JsonResponse({"error": "unit must be a unit code"}, status=400)
+
+    dcs = TrsCdelPcs1.objects.using('demo').filter(dt__gte=SYSTEM_START_DATE)
+    if job_filter:
+        dcs = dcs.filter(jobno__iexact=job_filter)
+    dc_unit = dict(dcs.values_list('id', 'unitid'))
+
+    masters = TrsCdelPcs21.objects.using('demo').filter(
+        mbappr=1, id__in=dcs.values('id')
+    )
+    master_unit = {
+        mbundid: dc_unit.get(dc_id)
+        for dc_id, mbundid in masters.values_list('id', 'mbundid')
+    }
+    if not master_unit:
+        return JsonResponse({"units": [], "rows": []})
+
+    group_fields = ('mbud', 'unit_id', 'jobno', 'tbid', 'comboclr', 'lotno', 'scan', 'livescan')
+
+    def grouped(qs):
+        return qs.values(*group_fields).annotate(bdl=Count('bundid'), pcs=Sum('pc'))
+
+    stickers = TrsMcutstickerprod.objects.using('demo')
+    sticker_groups = list(grouped(stickers.filter(mbud__in=masters.values('mbundid'))))
+
+    # Older masters whose stickers carry the DC id instead of the master id.
+    found = {g['mbud'] for g in sticker_groups}
+    for master in masters:
+        if master.mbundid in found:
+            continue
+        for g in grouped(_bundle_stickers(master)):
+            g['mbud'] = master.mbundid
+            sticker_groups.append(g)
+
+    rows = {}
+    for g in sticker_groups:
+        unit_code = g['unit_id'] if g['unit_id'] is not None else master_unit.get(g['mbud'])
+        if unit_code is None:
+            continue
+        if unit_filter and str(unit_code) != unit_filter:
+            continue
+        key = (
+            unit_code,
+            (g['jobno'] or '').strip().upper(),
+            g['tbid'],
+            (g['comboclr'] or '').strip(),
+            (g['lotno'] or '').strip(),
+        )
+        row = rows.setdefault(key, {
+            "inward_bdl": 0, "inward_pc": 0,
+            "verified_bdl": 0, "verified_pc": 0,
+            "line_bdl": 0, "line_pc": 0,
+        })
+        bdl, pcs = g['bdl'] or 0, g['pcs'] or 0
+        row["inward_bdl"] += bdl
+        row["inward_pc"] += pcs
+        if str(g['scan'] or '').strip() in ('1', 'True'):
+            row["verified_bdl"] += bdl
+            row["verified_pc"] += pcs
+        if str(g['livescan'] or '').strip() in ('1', 'True'):
+            row["line_bdl"] += bdl
+            row["line_pc"] += pcs
+
+    unit_codes = {k[0] for k in rows}
+    tb_ids = {k[2] for k in rows if k[2] is not None}
+    unit_names = dict(
+        MasUnit.objects.using('main').filter(unitcode__in=unit_codes).values_list('unitcode', 'unitname')
+    )
+    tb_names = dict(
+        MasTopbottom.objects.using('main').filter(topbottom_id__in=tb_ids).values_list('topbottom_id', 'topbottom_des')
+    )
+
+    def lot_sort(lot):
+        return (0, int(lot), lot) if lot.isdigit() else (1, 0, lot)
+
+    result = []
+    for key in sorted(rows, key=lambda k: (
+        str(unit_names.get(k[0]) or k[0]), k[1], str(tb_names.get(k[2], k[2])), k[3], lot_sort(k[4])
+    )):
+        unit_code, job_no, tb_id, color, lot = key
+        r = rows[key]
+        result.append({
+            "unit_code": unit_code,
+            "unit_name": unit_names.get(unit_code) or f"Unit {unit_code}",
+            "job_no": job_no,
+            "tb_id": tb_id,
+            "tb_name": tb_names.get(tb_id) or str(tb_id or ''),
+            "color": color,
+            "lot": lot,
+            **r,
+            "pending_bdl": r["inward_bdl"] - r["verified_bdl"],
+            "pending_pc": r["inward_pc"] - r["verified_pc"],
+            "balance_bdl": r["verified_bdl"] - r["line_bdl"],
+            "balance_pc": r["verified_pc"] - r["line_pc"],
+        })
+
+    units = sorted(
+        ({"unit_code": c, "unit_name": unit_names.get(c) or f"Unit {c}"} for c in unit_codes),
+        key=lambda u: str(u["unit_name"]),
+    )
+    return JsonResponse({"units": units, "rows": result})
