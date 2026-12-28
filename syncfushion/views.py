@@ -1109,13 +1109,25 @@ def Order_Images_Combo(request):
     return JsonResponse(data, safe=False)
 
 def FabricDetails(request):
-    
-    with connections['demo'].cursor() as cursor:
-        cursor.execute("EXEC usp_Fabric_Lot_SummaryNew")
+
+    with connections['demo1'].cursor() as cursor:
+        cursor.execute("usp_MP_Fabric_Details")
         columns = [column[0] for column in cursor.description]
         rows = cursor.fetchall()
 
-    return JsonResponse(
-        [dict(zip(columns, row)) for row in rows],
-        safe=False,
-    )
+    result = []
+
+    for row in rows:
+        data = dict(zip(columns, row))
+
+        raw_path = data.get("FabricPath")
+
+        if raw_path:
+            filename = raw_path.replace('\\', '/').split('/')[-1]
+            data["FabricPath"] = (
+                f"https://hfapi.herofashion.com/order_images/{filename}"
+            )
+
+        result.append(data)
+
+    return JsonResponse(result, safe=False)
