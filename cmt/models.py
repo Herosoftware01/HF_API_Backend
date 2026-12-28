@@ -29,3 +29,20 @@ class ViewUnitCutqtyClr(models.Model):
     class Meta:
         managed = False
         db_table = 'view_unit_cutqty_clr'
+
+class Rejection(models.Model):
+    id = models.AutoField(primary_key=True)
+    jobno = models.CharField(max_length=30)
+    product = models.CharField(max_length=30)
+    colour = models.CharField(max_length=100)
+    finalchecker = models.CharField(max_length=100)
+    totalpcs = models.IntegerField()
+    unit = models.CharField(max_length=20)
+    date= models.DateTimeField()
+    created_at = models.DateTimeField(auto_now_add=True)
+
+class Rejection_Defect(models.Model):
+    checking = models.ForeignKey( Rejection, on_delete=models.PROTECT, related_name="rejections")
+    codeno = models.CharField(max_length=50)
+    defectserial = models.CharField(max_length=5)
+    nospcs = models.IntegerField()

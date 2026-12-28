@@ -17,4 +17,7 @@ urlpatterns = [
 
     path('process/', views.process_list, name='process_list'),
     path('process/<int:pk>/', views.process_detail, name='process_detail'),
+
+    path('out_supplier/', views.out_supplier_list, name='out_supplier_list'),
+    path('out_supplier/<int:pk>/', views.out_supplier_detail, name='out_supplier_detail'),
 ]

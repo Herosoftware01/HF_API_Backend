@@ -305,6 +305,9 @@ class OrderImages(models.Model):
     clr = models.CharField(max_length=70, blank=True, null=True)
     c1_rgb = models.CharField(max_length=15, blank=True, null=True)
     c2_rgb = models.CharField(max_length=15, blank=True, null=True)
+    c3_rgb = models.CharField(max_length=15, blank=True, null=True)
+    c4_rgb = models.CharField(max_length=15, blank=True, null=True)
+    c5_rgb = models.CharField(max_length=15, blank=True, null=True)
     tb_img = models.CharField(max_length=1550, blank=True, null=True)
     topbot_img = models.CharField(max_length=1550, blank=True, null=True)
     mes_img = models.CharField(max_length=1550, blank=True, null=True)
@@ -314,6 +317,10 @@ class OrderImages(models.Model):
     plt_img = models.CharField(max_length=250, blank=True, null=True)
     ind_img = models.CharField(max_length=1550, blank=True, null=True)
     rgb = models.CharField(max_length=15, blank=True, null=True)
+    colour = models.CharField(max_length=50, blank=True, null=True)
+    red = models.IntegerField(db_column='Red', blank=True, null=True)
+    green = models.IntegerField(db_column='Green', blank=True, null=True) 
+    blue = models.IntegerField(db_column='Blue', blank=True, null=True)
 
     class Meta:
         managed = False

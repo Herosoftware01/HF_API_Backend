@@ -383,6 +383,12 @@ class emp_allocate(models.Model):
     top_bottom = models.CharField(max_length=100)
     emp_type = models.CharField(max_length=10)
 
+class emp_online_offline_data(models.Model):
+    id = models.AutoField(primary_key=True)
+    allocate_id = models.IntegerField()
+    is_online = models.BooleanField(default=False)
+    is_offline = models.BooleanField(default=False)
+    date = models.DateTimeField()
 
 class sequency_data(models.Model):
     emp_allocate_id = models.ForeignKey(

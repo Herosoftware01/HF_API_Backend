@@ -7,7 +7,9 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 from rest_framework import status
 from .serializers import StyleSerializer, TopBottomSerializer
-from .models import Mas_TopBottom,MasCat,MasStyle,MasCategory,ProcessMaster,ProcessMasterdata
+from .models import Mas_TopBottom,MasCat,MasStyle,MasCategory,ProcessMaster,ProcessMasterdata,Out_Supplier
+from django.core.exceptions import ValidationError
+from django.core.validators import validate_email
 
 
 
@@ -162,6 +164,117 @@ def cat_detail(request, pk):
         return JsonResponse({
             "message": "Deleted Successfully"
         })
+
+
+# ---------------------------------------------------------------------------
+# OUT SUPPLIER
+# ---------------------------------------------------------------------------
+
+def _out_supplier_dict(obj):
+    return {
+        "id": obj.id,
+        "supplier_name": obj.supplier_name,
+        "supplier_address": obj.supplier_address,
+        "supplier_contact": obj.supplier_contact,
+        "supplier_email": obj.supplier_email,
+        "created_at": obj.created_at.isoformat() if obj.created_at else None,
+    }
+
+
+def _validate_out_supplier(request, exclude_id=None):
+    """Return (cleaned_data, error_message). Exactly one of them is None."""
+    try:
+        body = json.loads(request.body or b"{}")
+    except (ValueError, TypeError):
+        return None, "Invalid request body"
+    if not isinstance(body, dict):
+        return None, "Invalid request body"
+
+    def text(key):
+        value = body.get(key)
+        return str(value).strip() if value is not None else ""
+
+    name = text("supplier_name")
+    address = text("supplier_address")
+    contact = text("supplier_contact")
+    email = text("supplier_email")
+
+    if not name:
+        return None, "Supplier name is required"
+    if len(name) > 100:
+        return None, "Supplier name must be 100 characters or fewer"
+    if not address:
+        return None, "Supplier address is required"
+    if len(contact) > 100:
+        return None, "Contact must be 100 characters or fewer"
+    if email:
+        if len(email) > 254:
+            return None, "Enter a valid email address"
+        try:
+            validate_email(email)
+        except ValidationError:
+            return None, "Enter a valid email address"
+
+    duplicates = Out_Supplier.objects.filter(supplier_name__iexact=name)
+    if exclude_id is not None:
+        duplicates = duplicates.exclude(id=exclude_id)
+    if duplicates.exists():
+        return None, "Supplier already exists"
+
+    return {
+        "supplier_name": name,
+        "supplier_address": address,
+        "supplier_contact": contact or None,
+        "supplier_email": email or None,
+    }, None
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST"])
+def out_supplier_list(request):
+
+    if request.method == "GET":
+        records = Out_Supplier.objects.all().order_by('-created_at', '-id')
+        return JsonResponse([_out_supplier_dict(obj) for obj in records], safe=False)
+
+    data, error = _validate_out_supplier(request)
+    if error:
+        return JsonResponse({"message": error}, status=400)
+
+    obj = Out_Supplier.objects.create(**data)
+
+    return JsonResponse({
+        "message": "Created Successfully",
+        "id": obj.id
+    }, status=201)
+
+
+@csrf_exempt
+@require_http_methods(["GET", "PUT", "DELETE"])
+def out_supplier_detail(request, pk):
+
+    try:
+        obj = Out_Supplier.objects.get(id=pk)
+    except Out_Supplier.DoesNotExist:
+        return JsonResponse({"message": "Supplier not found"}, status=404)
+
+    if request.method == "GET":
+        return JsonResponse(_out_supplier_dict(obj))
+
+    if request.method == "PUT":
+        data, error = _validate_out_supplier(request, exclude_id=obj.id)
+        if error:
+            return JsonResponse({"message": error}, status=400)
+
+        for field, value in data.items():
+            setattr(obj, field, value)
+        obj.save()
+
+        return JsonResponse({"message": "Updated Successfully"})
+
+    obj.delete()
+
+    return JsonResponse({"message": "Deleted Successfully"})
 
 
 
