@@ -710,3 +710,74 @@ class ViewAccBillDetails(models.Model):
     class Meta:
         managed = False
         db_table = 'view_acc_bill_details'
+
+class Unit_Campaus_Master(models.Model):
+    class Campus(models.TextChoices):
+        INSIDE = "Inside", "Inside"
+        OUTSIDE = "Outside", "Outside"
+
+    class Floor(models.TextChoices):
+        GROUND = "Ground Floor", "Ground Floor"
+        FIRST = "First Floor", "First Floor"
+        SECOND = "Second Floor", "Second Floor"
+
+    id = models.AutoField(db_column="id", primary_key=True)
+    unit_code = models.IntegerField(db_column="Unit_Code", blank=True, null=True)
+    unit_name = models.CharField(db_column="Unit_Name", max_length=100)
+    campus = models.CharField(
+        db_column="Campus_Name",
+        max_length=100,
+        choices=Campus.choices,
+    )
+    floor_place = models.CharField(
+        db_column="Floor",
+        max_length=50,
+        choices=Floor.choices,
+        blank=True,
+        null=True,
+    )
+    status = models.BooleanField(db_column="Status", default=True)
+    created_at = models.DateTimeField(db_column="CreatedAt", auto_now_add=True)
+    updated_at = models.DateTimeField(db_column="UpdatedAt", auto_now=True)
+
+    class Meta:
+        db_table = "unit_campaus_master"
+        constraints = [
+            models.UniqueConstraint(
+                fields=["unit_code", "campus", "floor_place"],
+                name="unique_unit_campus_floor",
+            )
+        ]
+
+    def __str__(self):
+        parts = [self.unit_name, self.campus, self.floor_place]
+        return " - ".join(part for part in parts if part)
+
+class MasUnit(models.Model):
+    unitcode = models.IntegerField(db_column='Unitcode', primary_key=True)  
+    unitname = models.CharField(db_column='UnitName', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    add1 = models.CharField(db_column='Add1', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    add2 = models.CharField(db_column='Add2', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    add3 = models.CharField(db_column='Add3', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    place = models.CharField(db_column='Place', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    phone = models.CharField(db_column='Phone', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    tinno = models.CharField(db_column='Tinno', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    cstno = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    shortname = models.CharField(db_column='ShortName', max_length=10, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    login = models.CharField(max_length=1, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    companyid = models.IntegerField(blank=True, null=True)
+    faxno = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    essunit = models.CharField(db_column='Essunit', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    outsideunit = models.CharField(db_column='OUTSIDEUNIT', max_length=1, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    port = models.CharField(max_length=10, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    ty = models.CharField(max_length=3, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    short = models.CharField(max_length=3, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    dispid = models.IntegerField(blank=True, null=True)
+    pe = models.CharField(max_length=1, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    fabgdwn = models.CharField(max_length=10, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    div = models.CharField(max_length=10, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    staff = models.CharField(max_length=1, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Mas_Unit'

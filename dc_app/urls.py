@@ -4,6 +4,10 @@ from django.conf.urls.static import static
 from django.conf import settings
 
 urlpatterns = [
+    path("unit_campus_master/",views.unit_campus_master,name="unit_campus_master"),
+    path("unit_campus_master/<int:id>/",views.unit_campus_master,name="unit_campus_master_detail"),
+    path("unit_master_details/", views.unit_master_details, name="unit_master_details"),
+    path("unit_master_details/<int:unitcode>/", views.unit_master_details, name="unit_master_details_detail"),
     path("gate_module_api/", views.gate_module_api, name="gate_module_api"),
     path("gate_module_api/<int:pk>/", views.gate_module_api, name="gate_module_api_detail"),
     path("gate_module_api_dtls/", views.gate_module_api_details, name="gate_module_api_details"),
