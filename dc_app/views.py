@@ -6,7 +6,7 @@ TrsGatemodule, CuttingPrintembdel,
 ViewYarnProcessDelivery,VueAccProcDel,
 ViewAccinwardVerification,ViewFabricDeliveryProcess,
 ViewMistakeqtyPrint,ViewUnitPcdelivery,VueRibDeliveryDetails,ViewGdwnFabricDeliveryPlan,
-TrsApidtls,ViewFabricDeliveryRepl,HerofashionUser,Holiday,RoleModulePermission,
+TrsApidtls,ViewFabricDeliveryRepl,HerofashionUser,Holiday,RoleModulePermission,Unit_Campaus_Master,MasUnit,
 Dc_Reciver_Verify,ViewGeneralDeiveryType1,ViewGenStockIssue,ModuleMaster,DC_inch_Verify_module_pre,ViewAccBillDetails)
 import json
 from django.views.decorators.csrf import csrf_exempt
@@ -2002,3 +2002,197 @@ def acc_bill(request):
             "status": "error",
             "message": str(e),
         }, status=500)
+
+
+FIELDS = (
+    "id",
+    "unit_code",
+    "unit_name",
+    "campus",
+    "floor_place",
+    "status",
+    "created_at",
+    "updated_at",
+)
+
+
+def _error(message, status=400, **extra):
+    return JsonResponse({"success": False, "message": message, **extra}, status=status)
+
+
+def _serialize(record):
+    return {field: getattr(record, field) for field in FIELDS}
+
+
+def _validate_payload(body, instance=None):
+    def get_val(key, default=None):
+        fallback = getattr(instance, key) if instance else default
+        return body.get(key, fallback)
+
+    unit_code = get_val("unit_code")
+    unit_name = get_val("unit_name")
+    campus = get_val("campus")
+    floor_place = get_val("floor_place")
+    status = get_val("status", True)
+
+    if unit_code is None or unit_code == "":
+        return None, _error("Unit code is required")
+    if isinstance(unit_code, bool) or not isinstance(unit_code, (int, str)):
+        return None, _error("Unit code must be an integer")
+    try:
+        unit_code = int(unit_code)
+    except (ValueError, TypeError):
+        return None, _error("Invalid unit code")
+
+    if not isinstance(unit_name, str) or not unit_name.strip():
+        return None, _error("Unit name is required")
+    if not isinstance(campus, str) or not campus.strip():
+        return None, _error("Campus name is required")
+    if not isinstance(floor_place, str) or not floor_place.strip():
+        return None, _error("Floor is required")
+    if not isinstance(status, bool):
+        return None, _error("Status must be true or false")
+
+    unit_name = unit_name.strip()
+    campus = campus.strip()
+    floor_place = floor_place.strip()
+
+    if campus not in Unit_Campaus_Master.Campus.values:
+        return None, _error("Campus must be Inside or Outside")
+    if floor_place not in Unit_Campaus_Master.Floor.values:
+        return None, _error("Invalid floor selection")
+
+    duplicates = Unit_Campaus_Master.objects.filter(
+        unit_name__iexact=unit_name,
+        campus__iexact=campus,
+        floor_place__iexact=floor_place,
+    )
+    if instance:
+        duplicates = duplicates.exclude(id=instance.id)
+    if duplicates.exists():
+        return None, _error("Unit, campus and floor already exist", status=409)
+
+    return {
+        "unit_code": unit_code,
+        "unit_name": unit_name,
+        "campus": campus,
+        "floor_place": floor_place,
+        "status": status,
+    }, None
+
+
+@require_http_methods(["GET", "POST", "PUT", "DELETE"])
+def unit_campus_master(request, id=None):
+    try:
+        if request.method == "GET":
+            if id is not None:
+                record = Unit_Campaus_Master.objects.get(id=id)
+                return JsonResponse({"success": True, "data": _serialize(record)})
+
+            records = list(
+                Unit_Campaus_Master.objects.all().order_by("-id").values(*FIELDS)
+            )
+            return JsonResponse({"success": True, "count": len(records), "data": records})
+
+        if request.method == "POST":
+            if id is not None:
+                return _error("Use the collection URL to create a record")
+
+            body = json.loads(request.body)
+            if not isinstance(body, dict):
+                return _error("Expected a JSON object")
+
+            cleaned, err = _validate_payload(body)
+            if err:
+                return err
+
+            record = Unit_Campaus_Master(**cleaned)
+            record.full_clean()
+            record.save()
+
+            return JsonResponse(
+                {
+                    "success": True,
+                    "message": "Record created successfully",
+                    "id": record.id,
+                    "data": _serialize(record),
+                },
+                status=201,
+            )
+
+        if request.method == "PUT":
+            if id is None:
+                return _error("ID is required for update")
+
+            record = Unit_Campaus_Master.objects.get(id=id)
+            body = json.loads(request.body)
+            if not isinstance(body, dict) or not body:
+                return _error("Expected a non-empty JSON object")
+
+            cleaned, err = _validate_payload(body, instance=record)
+            if err:
+                return err
+
+            for field, value in cleaned.items():
+                setattr(record, field, value)
+            record.full_clean()
+            record.save()
+
+            return JsonResponse(
+                {
+                    "success": True,
+                    "message": "Record updated successfully",
+                    "id": record.id,
+                    "data": _serialize(record),
+                }
+            )
+
+        if request.method == "DELETE":
+            if id is None:
+                return _error("ID is required for delete")
+
+            Unit_Campaus_Master.objects.get(id=id).delete()
+            return JsonResponse({"success": True, "message": "Record deleted successfully"})
+
+    except Unit_Campaus_Master.DoesNotExist:
+        return _error("Record not found", status=404)
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return _error("Invalid JSON format")
+    except ValidationError as e:
+        errors = e.message_dict if hasattr(e, "message_dict") else e.messages
+        return _error("Validation failed", errors=errors)
+    except IntegrityError:
+        return _error("Database constraint violation", status=409)
+
+
+def unit_master_details(request, unitcode=None):
+
+    queryset = MasUnit.objects.using('main')
+
+    # GET Single Unit
+    if unitcode is not None:
+        record = queryset.filter(
+            unitcode=unitcode
+        ).values().first()
+
+        if record is None:
+            return JsonResponse({
+                "success": False,
+                "message": "Unit not found"
+            }, status=404)
+
+        return JsonResponse({
+            "success": True,
+            "data": record
+        }, status=200)
+
+    # GET All Units
+    records = list(
+        queryset.order_by('unitcode').values()
+    )
+
+    return JsonResponse({
+        "success": True,
+        "count": len(records),
+        "data": records
+    }, status=200)

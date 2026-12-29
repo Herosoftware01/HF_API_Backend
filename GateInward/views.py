@@ -2,7 +2,7 @@ import datetime
 import json
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
-from .models import VueAccPodetails, VueAccPodetails1, TrsGatemoduleInward,Lotsticker, Accessories_Inward,Accessories_Inward_Batch,Accessories_Inward_Details
+from .models import VueAccPodetails, VueAccPodetails1, TrsGatemoduleInward,Lotsticker, Accessories_Inward,Accessories_Inward_Batch,Accessories_Inward_Details,Accessories_Inward_Batch_Details_Master
 from django.views.decorators.csrf import csrf_exempt
 from django.db import transaction
 from django.utils.dateparse import parse_datetime,parse_date
@@ -116,6 +116,151 @@ def lotsticker(request):
         data,
         safe=False
     )
+
+
+def acc_po_details(request):
+    pono = (request.GET.get("pono") or "").strip()
+    year = (request.GET.get("year") or "").strip()
+    orderno = (request.GET.get("orderno") or "").strip()
+    styleno = (request.GET.get("styleno") or "").strip()
+    supplier = (request.GET.get("supplier") or "").strip()
+    supplierid = (request.GET.get("supplierid") or "").strip()
+    name = (request.GET.get("name") or "").strip()
+
+    queryset = VueAccPodetails.objects.using("test").all()
+
+    # Validate supplier ID
+    if supplierid and not supplierid.isdecimal():
+        return JsonResponse({
+            "status": False,
+            "message": "Invalid Supplier ID",
+            "data": [],
+        }, status=400)
+
+    # 1. DETAIL MODE
+    if any([pono, year, orderno, styleno, supplier, supplierid, name]):
+
+        if pono:
+            queryset = queryset.filter(pono=pono)
+
+        if year:
+            queryset = queryset.filter(year=year)
+
+        if orderno:
+            queryset = queryset.filter(orderno=orderno)
+
+        if styleno:
+            queryset = queryset.filter(styleno=styleno)
+
+        if supplierid:
+            queryset = queryset.filter(supplierid=supplierid)
+
+        if supplier:
+            queryset = queryset.filter(supplier=supplier)
+
+        if name:
+            queryset = queryset.filter(name=name)
+
+        data = list(queryset.values())
+
+        for row in data:
+            for field in ["date", "duedate"]:
+                value = row.get(field)
+
+                row[field] = (
+                    value.strftime("%d-%m-%Y")
+                    if value and hasattr(value, "strftime")
+                    else value
+                )
+
+        return JsonResponse({
+            "status": True,
+            "message": "Success",
+            "count": len(data),
+            "data": data,
+        })
+
+    # 2. OPTIONS MODE
+    option_fields = (
+        "pono",
+        "year",
+        "no",
+        "date",
+        "duedate",
+        "orderno",
+        "styleno",
+        "supplierid",
+        "supplier",
+        "name",
+    )
+
+    po_options = (
+        queryset.values(*option_fields)
+        .distinct()
+        .order_by("-year", "-pono")
+    )
+
+    data = []
+    seen = set()
+
+    for opt in po_options:
+
+        po_val = str(opt.get("pono") or "").strip()
+        year_val = str(opt.get("year") or "").strip()
+        order_val = str(opt.get("orderno") or "").strip()
+        supplier_val = str(opt.get("supplier") or "").strip()
+        name_val = str(opt.get("name") or "").strip()
+        supplierid_val = opt.get("supplierid")
+
+        # Prevent duplicate PO options
+        key = (
+            po_val,
+            year_val,
+            order_val,
+            supplierid_val,
+            supplier_val,
+        )
+
+        if key in seen:
+            continue
+
+        seen.add(key)
+
+        raw_date = opt.get("date")
+        raw_due = opt.get("duedate")
+
+        date_str = (
+            raw_date.strftime("%d-%m-%Y")
+            if raw_date and hasattr(raw_date, "strftime")
+            else (raw_date or "-")
+        )
+
+        due_str = (
+            raw_due.strftime("%d-%m-%Y")
+            if raw_due and hasattr(raw_due, "strftime")
+            else (raw_due or "-")
+        )
+
+        data.append({
+            "pono": po_val,
+            "year": year_val,
+            "no": str(opt.get("no") or "").strip(),
+            "date": date_str,
+            "duedate": due_str,
+            "orderno": order_val,
+            "styleno": str(opt.get("styleno") or "").strip(),
+            "supplierid": supplierid_val,
+            "supplier": supplier_val,
+            "name": name_val,
+        })
+
+    return JsonResponse({
+        "status": True,
+        "message": "Success",
+        "count": len(data),
+        "data": data,
+    })
+
 
 def serialize_inward(header):
     """Helper to convert a 3-level model instance into a Python dict."""
@@ -558,3 +703,182 @@ def batch_detail_update_delete(request, sl):
     if request.method == "DELETE":
         batch.delete()
         return JsonResponse({"status": "success", "message": f"Batch {sl} deleted"}, status=200)
+
+@csrf_exempt
+@require_http_methods(["GET", "POST", "PUT", "DELETE"])
+def batch_master_details(request, sl=None):
+    # READ (ALL or SINGLE)
+    if request.method == "GET":
+        if sl is not None:
+            try:
+                record = Accessories_Inward_Batch_Details_Master.objects.get(sl=sl)
+                data = {
+                    "sl": record.sl,
+                    "jobno": record.jobno,
+                    "pono": record.pono,
+                    "accgroup": record.accgroup,
+                    "itemdescr": record.itemdescr,
+                    "qty": record.qty,
+                    "avgwgt": record.avgwgt,
+                }
+                return JsonResponse({"data": data}, status=200)
+            except Accessories_Inward_Batch_Details_Master.DoesNotExist:
+                return JsonResponse({"error": "Record not found"}, status=404)
+
+        records = list(Accessories_Inward_Batch_Details_Master.objects.values())
+        return JsonResponse({"data": records}, status=200)
+
+    # CREATE
+    if request.method == "POST":
+        try:
+            body = json.loads(request.body)
+            record = Accessories_Inward_Batch_Details_Master.objects.create(
+                jobno=body["jobno"],
+                pono=body["pono"],
+                accgroup=body["accgroup"],
+                itemdescr=body["itemdescr"],
+                qty=body["qty"],
+                avgwgt=body["avgwgt"],
+            )
+            return JsonResponse(
+                {"message": "Created successfully", "sl": record.sl},
+                status=201,
+            )
+        except KeyError as e:
+            return JsonResponse({"error": f"Missing field: {e}"}, status=400)
+        except Exception as e:
+            return JsonResponse({"error": str(e)}, status=400)
+
+    # For PUT and DELETE, 'sl' is required
+    if sl is None:
+        return JsonResponse({"error": "ID (sl) is required"}, status=400)
+
+    try:
+        record = Accessories_Inward_Batch_Details_Master.objects.get(sl=sl)
+    except Accessories_Inward_Batch_Details_Master.DoesNotExist:
+        return JsonResponse({"error": "Record not found"}, status=404)
+
+    # UPDATE
+    if request.method == "PUT":
+        try:
+            body = json.loads(request.body)
+            record.jobno = body.get("jobno", record.jobno)
+            record.pono = body.get("pono", record.pono)
+            record.accgroup = body.get("accgroup", record.accgroup)
+            record.itemdescr = body.get("itemdescr", record.itemdescr)
+            record.qty = body.get("qty", record.qty)
+            record.avgwgt = body.get("avgwgt", record.avgwgt)
+            record.save()
+            return JsonResponse({"message": "Updated successfully"}, status=200)
+        except Exception as e:
+            return JsonResponse({"error": str(e)}, status=400)
+
+    # DELETE
+    if request.method == "DELETE":
+        record.delete()
+        return JsonResponse({"message": "Deleted successfully"}, status=200)
+
+import socket
+import re
+import time
+
+from decimal import Decimal
+from django.http import JsonResponse
+from django.views.decorators.http import require_http_methods
+
+
+SCALE_IP = "10.1.21.191"
+SCALE_PORT = 4321
+
+SCALE_PATTERN = re.compile(
+    rb"\x02\s*([+-]?\d+(?:\.\d+)?)\r([^\r\n]*)\r\n"
+)
+
+
+def read_scale_weight():
+
+    buffer = b""
+    previous_weight = None
+    stable_count = 0
+
+    deadline = time.monotonic() + 10
+
+    with socket.create_connection(
+        (SCALE_IP, SCALE_PORT),
+        timeout=5
+    ) as client:
+
+        while time.monotonic() < deadline:
+
+            client.settimeout(
+                max(0.1, deadline - time.monotonic())
+            )
+
+            data = client.recv(1024)
+
+            if not data:
+                raise ConnectionError("Scale disconnected")
+
+            buffer += data
+
+            while b"\r\n" in buffer:
+
+                frame, buffer = buffer.split(b"\r\n", 1)
+
+                match = SCALE_PATTERN.fullmatch(
+                    frame + b"\r\n"
+                )
+
+                if not match:
+                    previous_weight = None
+                    stable_count = 0
+                    continue
+
+                weight = Decimal(
+                    match.group(1).decode("ascii")
+                )
+
+                if weight < 0:
+                    previous_weight = None
+                    stable_count = 0
+                    continue
+
+                if weight == previous_weight:
+                    stable_count += 1
+                else:
+                    previous_weight = weight
+                    stable_count = 1
+
+                if stable_count >= 3:
+                    return weight
+
+            if len(buffer) > 4096:
+                raise ValueError("Invalid scale data")
+
+    raise TimeoutError("Stable weight not received")
+
+
+@require_http_methods(["GET"])
+def get_scale_weight(request):
+
+    try:
+
+        weight = read_scale_weight()
+
+        response = JsonResponse({
+            "status": True,
+            "message": "Weight captured successfully",
+            "weight": str(weight),
+            "unit": "g"
+        })
+
+        response["Cache-Control"] = "no-store"
+
+        return response
+
+    except (OSError, ValueError):
+
+        return JsonResponse({
+            "status": False,
+            "error": "Unable to read stable scale weight"
+        }, status=503)
