@@ -24,6 +24,7 @@ from .models import (
     ViewEmployeePayslipDetails,
     HrRoleMenuPermissions,
     HrMenuModules,
+    EmpIdcard
 )
 from django.http import JsonResponse
 import os
@@ -2697,3 +2698,57 @@ def emp_weekly_payslip(request):
         "to_date": to_date,
         "data": data
     }, safe=False)
+
+
+def id_card_employees(request):
+    """ID card data from the Emp_idcard table (Tally2sql, 'demo' connection).
+    GET ?search=name or emp id &division=UNIT-2 &dept=SEWING"""
+    from django.conf import settings as django_settings
+
+    search = (request.GET.get("search") or "").strip()
+    division = (request.GET.get("division") or "").strip()
+    dept = (request.GET.get("dept") or "").strip()
+
+    cards = EmpIdcard.objects.using("demo").all()
+    divisions = sorted({d.strip() for d in cards.values_list("division", flat=True) if d and d.strip()})
+    departments = sorted({d.strip() for d in cards.values_list("dept", flat=True) if d and d.strip()})
+
+    if division:
+        cards = cards.filter(division=division)
+    if dept:
+        cards = cards.filter(dept=dept)
+    if search:
+        query = Q(name__icontains=search)
+        if search.isdigit():
+            query |= Q(empid=int(search))
+        cards = cards.filter(query)
+
+    def clean(value):
+        return str(value or "").strip()
+
+    def as_date(value):
+        return value.strftime("%d-%m-%Y") if value else ""
+
+    data = []
+    for card in cards.order_by("-sl").values()[:2000]:
+        address_text = clean(card["address"]) or clean(card["ad"])
+        photo = clean(card["pic"])
+        data.append({
+            "sl": card["sl"],
+            "code": card["empid"],
+            "name": clean(card["name"]),
+            "designation": clean(card["designation"]),
+            "dept": clean(card["dept"]),
+            "division": clean(card["division"]),
+            "grade": clean(card["grade"]),
+            "doj": as_date(card["doj"]),
+            "dob": as_date(card["dob"]),
+            "emergency": clean(card["emegency_ctc"]),
+            "blood_group": clean(card["bld_grp"]),
+            "address": [line.strip().rstrip(",").strip() for line in address_text.splitlines() if line.strip()][:5],
+            "photo": request.build_absolute_uri(
+                f"{django_settings.STAFF_IMAGES_URL}{os.path.basename(photo.replace(chr(92), '/'))}"
+            ) if photo else "",
+        })
+
+    return JsonResponse({"divisions": divisions, "departments": departments, "cards": data})
