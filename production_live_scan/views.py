@@ -3430,13 +3430,34 @@ class SaveAssemblyAPIView(APIView):
                 status=status.HTTP_400_BAD_REQUEST
             )
 
+        # Manual tab: each bundle has its own time {bundle_id: "YYYY-MM-DDTHH:MM"}
+        bundle_dates = {}
+        raw_bundle_times = request.data.get('bundle_times') or {}
+        if isinstance(raw_bundle_times, dict):
+            for raw_id, raw_time in raw_bundle_times.items():
+                parsed = parse_datetime(str(raw_time or '').strip())
+                if not parsed:
+                    return Response(
+                        {"error": f"Invalid time for bundle {raw_id}."},
+                        status=status.HTTP_400_BAD_REQUEST
+                    )
+                if timezone.is_aware(parsed):
+                    parsed = timezone.make_naive(parsed)
+                bundle_dates[str(raw_id).strip()] = parsed
+
         # Bundle date/time must not be before the employee's allocation time
         allocation_row = (allocation_query.filter(id=allocate_id).first() if allocate_id else None) or allocation
-        if selected_date and allocation_row.date:
-            check_date = timezone.make_naive(selected_date) if timezone.is_aware(selected_date) else selected_date
+        if allocation_row.date:
             alloc_dt = allocation_row.date
             alloc_dt = timezone.make_naive(alloc_dt) if timezone.is_aware(alloc_dt) else alloc_dt
-            if check_date < alloc_dt.replace(second=0, microsecond=0):
+            alloc_dt = alloc_dt.replace(second=0, microsecond=0)
+            if bundle_dates:
+                dates_to_check = list(bundle_dates.values())
+            elif selected_date:
+                dates_to_check = [timezone.make_naive(selected_date) if timezone.is_aware(selected_date) else selected_date]
+            else:
+                dates_to_check = []
+            if any(check_date < alloc_dt for check_date in dates_to_check):
                 return Response(
                     {"error": f"Employee allocated at {alloc_dt.strftime('%d-%m-%Y %I:%M %p')}. "
                               f"Bundles selected before the allocation time cannot be saved."},
@@ -3780,7 +3801,7 @@ class SaveAssemblyAPIView(APIView):
                     tb_name=bundle.tb_name,
                     machine=allocation.machine.Identity,
                     seq=description,
-                    date=selected_date or entry_date,
+                    date=bundle_dates.get(str(bundle.bundle_id).strip()) or selected_date or entry_date,
                     bundle_id=bundle.bundle_id,
                     bdl_no=bundle.bdl_no,
                     mbud=bundle.mbud,

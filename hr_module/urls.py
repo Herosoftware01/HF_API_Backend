@@ -47,4 +47,5 @@ urlpatterns = [
     path('staff_absent_list/', views.Staff_Absent_list, name='Staff_Absent_list'),
     path('staff_latemins/', views.Staff_Month_Latemins, name='Staff_Month_Latemins'),
     path('staff_ot_amount/', views.Staff_OT_Amount, name='Staff_OT_Amount'),
+    path('id_card/', views.id_card_employees, name='id_card_employees'),
 ]

@@ -1991,7 +1991,12 @@ def get_allocate_live(request):
             "tb_name",
             "seq",
             "pc",
-            "date"
+            "date",
+            "bundle_id",
+            "bdl_no",
+            "size",
+            "color",
+            "lot",
         )
     )
 
@@ -2000,16 +2005,6 @@ def get_allocate_live(request):
     # --------------------------------
     def normalized(value):
         return str(value or "").strip().casefold()
-
-    def scan_key(machine, job_no, top_bottom):
-        return tuple(
-            normalized(value)
-            for value in (
-                machine,
-                job_no,
-                top_bottom
-            )
-        )
 
     def operation_key(job_no, top_bottom, process_des):
         return tuple(
@@ -2062,6 +2057,16 @@ def get_allocate_live(request):
         ): row["id"]
         for row in dependency_rows
     }
+
+    # SAM of a job + top/bottom: sum of every operation's wsec x 1.15
+    job_sam = {}
+    for row in dependency_rows:
+        try:
+            seconds = float(row["wsec"] or 0)
+        except (TypeError, ValueError):
+            continue
+        key = (normalized(row["job_no"]), normalized(row["tb_name"]))
+        job_sam[key] = job_sam.get(key, 0) + seconds * 1.15
 
     # Fetch dependency data (AND/OR rules) for stock checking logic
     dep_ids = [row["id"] for row in dependency_rows]
@@ -2122,12 +2127,13 @@ def get_allocate_live(request):
                 
         return process_total_stock
     
-    hourly_totals = defaultdict(
-        lambda: [0] * len(slot_ranges)
-    )
-    
     emp_hourly_totals = defaultdict(
         lambda: [0] * len(slot_ranges)
+    )
+
+    # Bundles behind each hour's pieces of an allocation.
+    emp_hourly_bundles = defaultdict(
+        lambda: [[] for _ in slot_ranges]
     )
 
     for scan in scans:
@@ -2157,17 +2163,115 @@ def get_allocate_live(request):
             except (TypeError, ValueError):
                 pieces = 0
 
-        key = scan_key(
-            scan["machine"],
-            scan["job_no"],
-            scan["tb_name"]
-        )
-
-        hourly_totals[key][slot_index] += pieces
-        
+        bundle_detail = {
+            "time": scan_datetime.strftime("%I:%M %p"),
+            "bundle_id": scan["bundle_id"],
+            "bdl_no": scan["bdl_no"],
+            "size": scan["size"],
+            "color": scan["color"],
+            "lot": scan["lot"],
+            "process": scan["seq"],
+            "pc": pieces,
+        }
         alloc_id = scan.get("allocate_id")
         if alloc_id:
             emp_hourly_totals[alloc_id][slot_index] += pieces
+            emp_hourly_bundles[alloc_id][slot_index].append(bundle_detail)
+
+    # --------------------------------
+    # ONLINE / OFFLINE HISTORY (emp_online_offline_data)
+    # --------------------------------
+    # Each slot as real datetimes, in shift order (night slots cross midnight).
+    slot_datetimes = []
+    for start, end in slot_ranges:
+        slot_day = (
+            report_day - timedelta(days=1)
+            if selected_shift == "night" and start >= time(12, 0)
+            else report_day
+        )
+        slot_start = datetime.combine(slot_day, start)
+        slot_end = datetime.combine(slot_day, end)
+        if slot_end <= slot_start:
+            slot_end += timedelta(days=1)
+        slot_datetimes.append((slot_start, slot_end))
+
+    def plain_datetime(value):
+        if value and timezone.is_aware(value):
+            value = localtime(value).replace(tzinfo=None)
+        return value
+
+    status_events = defaultdict(list)  # allocate_id -> [(datetime, is_online)]
+    for log in emp_online_offline_data.objects.filter(
+        allocate_id__in=emp_allocation_ids,
+        date__lt=shift_end,
+    ).order_by("date", "id").values("allocate_id", "date", "is_online"):
+        status_events[log["allocate_id"]].append(
+            (plain_datetime(log["date"]), bool(log["is_online"]))
+        )
+
+    def offline_slots(events):
+        """A slot is offline when the employee was offline at its start
+        or went offline during it (online from the allocation)."""
+        flags = []
+        for slot_start, slot_end in slot_datetimes:
+            online_at_start = True
+            went_offline = False
+            for when, is_online in events:
+                if when < slot_start:
+                    online_at_start = is_online
+                elif when < slot_end and not is_online:
+                    went_offline = True
+            flags.append(not online_at_start or went_offline)
+        return flags
+
+    # Online time: from the allocation to now (or the end of the last slot), less the
+    # time offline. Moving an employee to another allocation takes the old one offline
+    # without a history row, so the next allocation of the employee also ends it.
+    report_end = min(datetime.now(), slot_datetimes[-1][1])
+    later_allocations = defaultdict(list)  # emp_code -> [(date, id)]
+    for other in emp_allocate.objects.filter(
+        emp_code__in={row["emp_code"] for row in s_data},
+        date__gte=shift_start,
+        date__lt=shift_end,
+    ).values("id", "emp_code", "date"):
+        later_allocations[str(other["emp_code"]).strip()].append(
+            (plain_datetime(other["date"]), other["id"])
+        )
+
+    def to_minute(value):
+        # Whole minutes, as the report shows them (09:04:57 counts as 09:04)
+        return value.replace(second=0, microsecond=0)
+
+    def online_minutes(row, events):
+        start = plain_datetime(row["date"])
+        if not start or start >= report_end:
+            return 0
+        start = to_minute(start)
+        end = to_minute(report_end)
+        events = [(to_minute(when), is_online) for when, is_online in events]
+        if not row["status"]:
+            moved_at = [
+                when for when, other_id in later_allocations.get(str(row["emp_code"]).strip(), [])
+                if other_id != row["id"] and when > start
+            ]
+            if moved_at:
+                end = min(end, to_minute(min(moved_at)))
+        total = timedelta(0)
+        online_since = start
+        for when, is_online in events:
+            if when >= end:
+                break
+            if when <= start:
+                online_since = start if is_online else None
+                continue
+            if is_online and online_since is None:
+                online_since = when
+            elif not is_online and online_since is not None:
+                total += when - online_since
+                online_since = None
+        if online_since is not None and end > online_since:
+            total += end - online_since
+        return int(total.total_seconds() // 60)
 
     data = []
 
@@ -2191,15 +2295,10 @@ def get_allocate_live(request):
                 else ""
             )
 
-        allocation_key = scan_key(
-            row["machine__Identity"],
-            row["jobno"],
-            row["top_bottom"]
-        )
-
-        employee_hours = emp_hourly_totals.get(row["id"])
-        if not employee_hours or sum(employee_hours) == 0:
-            employee_hours = hourly_totals[allocation_key]
+        # Only this allocation's own scans. (A machine + job + top/bottom fallback
+        # gave an allocation the pieces of another allocation on the same machine.)
+        employee_hours = emp_hourly_totals.get(row["id"]) or [0] * len(slot_ranges)
+        employee_bundles = emp_hourly_bundles.get(row["id"]) or [[] for _ in slot_ranges]
 
         allocation_datetime = row["date"]
         if timezone.is_aware(allocation_datetime):
@@ -2258,7 +2357,19 @@ def get_allocate_live(request):
             "target": total_target if total_target > 0 else "",
             "total_stock": total_stock_sum,
             "hours": employee_hours,
+            "hour_bundles": employee_bundles,
             "sam_time": sam_time,
+            "job_sam": round(job_sam.get((normalized(row["jobno"]), normalized(row["top_bottom"])), 0), 2),
+            "allocate_id": row["id"],
+            "offline_slots": offline_slots(status_events.get(row["id"], [])),
+            "online_minutes": online_minutes(row, status_events.get(row["id"], [])),
+            "status_log": [
+                {
+                    "status": "Online" if is_online else "Offline",
+                    "time": when.strftime("%d-%m-%Y %I:%M %p"),
+                }
+                for when, is_online in status_events.get(row["id"], [])
+            ],
         })
 
     return JsonResponse(
@@ -2266,6 +2377,114 @@ def get_allocate_live(request):
         safe=False
     )
 
+
+
+def get_completed_bundles(request):
+    """Bundles whose every assembly process (dependency trn = 'A') is scanned,
+    with the last of those scans in the unit during the selected shift.
+    Each bundle reports the pieces of that last process scan."""
+    unit_id = request.GET.get("unit")
+    selected_date = request.GET.get("date")
+    selected_shift = request.GET.get("shift", "day")
+
+    if not unit_id:
+        return JsonResponse({"error": "unit is required"}, status=400)
+    try:
+        unit_number = int(unit_id)
+    except (TypeError, ValueError):
+        return JsonResponse({"error": "unit must be a number"}, status=400)
+
+    try:
+        report_day = datetime.strptime(selected_date or "", "%Y-%m-%d").date()
+    except ValueError:
+        report_day = date.today()
+
+    # Same shift windows as get_allocate_live.
+    if selected_shift == "night":
+        shift_start = datetime.combine(report_day - timedelta(days=1), time(20, 48))
+        shift_end = datetime.combine(report_day, time(8, 0))
+    else:
+        shift_start = datetime.combine(report_day, time.min)
+        shift_end = shift_start + timedelta(days=1)
+
+    def normalized(value):
+        return str(value or "").strip().casefold()
+
+    def to_pieces(value):
+        try:
+            return int(float(value or 0))
+        except (TypeError, ValueError):
+            return 0
+
+    def plain_time(value):
+        if value and timezone.is_aware(value):
+            value = localtime(value).replace(tzinfo=None)
+        return value
+
+    # Jobs scanned in this unit during the shift: only they can finish a bundle here.
+    job_nos = list(
+        Assembly_data.objects.filter(
+            unit=unit_number,
+            date__gte=shift_start,
+            date__lt=shift_end,
+        ).values_list("job_no", flat=True).distinct()
+    )
+    if not job_nos:
+        return JsonResponse([], safe=False)
+
+    # Assembly processes of each job + top/bottom.
+    required = defaultdict(dict)  # (job, tb) -> {normalized process: process name}
+    for row in dependency.objects.filter(job_no__in=job_nos, trn="A").values(
+        "job_no", "tb_name", "process_des"
+    ):
+        process = normalized(row["process_des"])
+        if process:
+            required[(normalized(row["job_no"]), normalized(row["tb_name"]))][process] = (
+                str(row["process_des"] or "").strip()
+            )
+
+    # First scan of each process of each bundle (any unit, any day).
+    first_scans = defaultdict(dict)  # (job, tb, bundle) -> {process: row}
+    for row in Assembly_data.objects.filter(job_no__in=job_nos).values(
+        "unit", "line", "job_no", "tb_name", "machine", "seq", "date",
+        "bundle_id", "bdl_no", "size", "color", "lot", "pc", "emp_id",
+    ).order_by("date", "id"):
+        job_tb = (normalized(row["job_no"]), normalized(row["tb_name"]))
+        process = normalized(row["seq"])
+        if process not in required.get(job_tb, {}):
+            continue
+        scans = first_scans[job_tb + (normalized(row["bundle_id"]),)]
+        scans.setdefault(process, row)
+
+    data = []
+    for (job, tb, _bundle), scans in first_scans.items():
+        processes = required[(job, tb)]
+        if len(scans) < len(processes):
+            continue  # some assembly process is still pending
+        last = max(scans.values(), key=lambda row: plain_time(row["date"]))
+        finished_at = plain_time(last["date"])
+        if not (shift_start <= finished_at < shift_end) or last["unit"] != unit_number:
+            continue
+        data.append({
+            "job_no": str(last["job_no"] or "").strip(),
+            "top_bottom": str(last["tb_name"] or "").strip(),
+            "bundle_id": last["bundle_id"],
+            "bdl_no": last["bdl_no"],
+            "size": last["size"],
+            "color": last["color"],
+            "lot": last["lot"],
+            "line": last["line"],
+            "machine": last["machine"],
+            "emp_id": last["emp_id"],
+            "last_process": processes[normalized(last["seq"])],
+            "process_count": len(processes),
+            "pc": to_pieces(last["pc"]),
+            "completed_at": finished_at.strftime("%d-%m-%Y %I:%M %p"),
+            "completed_iso": finished_at.isoformat(),
+        })
+
+    data.sort(key=lambda row: (row["job_no"], row["top_bottom"], row["completed_iso"]))
+    return JsonResponse(data, safe=False)
 
 
 def machine_allocation_api(request):
