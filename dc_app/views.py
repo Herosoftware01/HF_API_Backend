@@ -7,7 +7,7 @@ ViewYarnProcessDelivery,VueAccProcDel,
 ViewAccinwardVerification,ViewFabricDeliveryProcess,
 ViewMistakeqtyPrint,ViewUnitPcdelivery,VueRibDeliveryDetails,ViewGdwnFabricDeliveryPlan,
 TrsApidtls,ViewFabricDeliveryRepl,HerofashionUser,Holiday,RoleModulePermission,Unit_Campaus_Master,MasUnit,
-Dc_Reciver_Verify,ViewGeneralDeiveryType1,ViewGenStockIssue,ModuleMaster,DC_inch_Verify_module_pre,ViewAccBillDetails)
+Dc_Reciver_Verify,ViewGeneralDeiveryType1,ViewGenStockIssue,ModuleMaster,DC_inch_Verify_module_pre,ViewAccBillDetails,VueVech)
 import json
 from django.views.decorators.csrf import csrf_exempt
 from django.forms.models import model_to_dict
@@ -22,7 +22,8 @@ from datetime import date, datetime
 from django.views.decorators.http import require_http_methods
 import re
 from django.db.models import Max
-
+from django.views.decorators.http import require_GET
+from django.db.models.functions import Trim
 
 def cutting_del_print(request, id=None):
     selected_id = id if id is not None else request.GET.get("id")
@@ -39,18 +40,34 @@ def cutting_del_print(request, id=None):
 
         data = list(queryset.filter(id=selected_id).values())
     else:
-        # Note: Add additional display fields from ViewCuttingDelPrint (e.g., 'orderno', 'supplier') as needed
         options = (
-            queryset.values("id")
+            queryset.values("id", "del_field", "jobno")
             .distinct()
-            .order_by("id")
+            .order_by("-id")
         )
-        data = [
-            {
-                "id": option["id"],
-            }
-            for option in options
-        ]
+
+        seen = {}
+        for option in options:
+            dc_id = option.get("id")
+            if dc_id is None:
+                continue
+
+            del_val = (option.get("del_field") or "").strip()
+            job_val = str(option.get("jobno") or "").strip()
+
+            if dc_id not in seen:
+                seen[dc_id] = {
+                    "id": dc_id,
+                    "del_field": del_val,
+                    "jobno": job_val,
+                }
+            else:
+                if not seen[dc_id]["del_field"] and del_val:
+                    seen[dc_id]["del_field"] = del_val
+                if not seen[dc_id]["jobno"] and job_val:
+                    seen[dc_id]["jobno"] = job_val
+
+        data = list(seen.values())
 
     return JsonResponse({
         "status": True,
@@ -59,16 +76,96 @@ def cutting_del_print(request, id=None):
         "data": data,
     })
 
-def cutting_bit_print(request, id):
-    
-    queryset = CuttingPrintembdel.objects.using('demo').filter(id=id)
-    data = list(queryset.values())
-    return JsonResponse(data, safe=False)
+def cutting_bit_print(request, id=None):
+    selected_id = id if id is not None else request.GET.get("id")
+    queryset = CuttingPrintembdel.objects.using('demo').all()
 
-def yarn_process_delivery(request, dcno):
-    queryset = ViewYarnProcessDelivery.objects.using('test').filter(dcno=dcno)
-    data = list(queryset.values())
-    return JsonResponse(data, safe=False)
+    if selected_id not in (None, ""):
+        try:
+            selected_id = int(selected_id)
+        except ValueError:
+            return JsonResponse({
+                "status": False,
+                "message": "id must be an integer.",
+            }, status=400)
+
+        data = list(queryset.filter(id=selected_id).values())
+    else:
+        options = (
+            queryset.values("id", "toad", "jobno")
+            .distinct()
+            .order_by("id")
+        )
+
+        # Keep one clean record per DC id
+        seen = {}
+        for option in options:
+            dc_id = option["id"]
+            if dc_id not in seen:
+                seen[dc_id] = {
+                    "id": dc_id,
+                    "toad": (option.get("toad") or "").strip(),
+                    "jobno": str(option.get("jobno") or "").strip(),
+                }
+            else:
+                # Fill in if the first row for this DC had empty toad/jobno
+                if not seen[dc_id]["toad"] and option.get("toad"):
+                    seen[dc_id]["toad"] = option["toad"].strip()
+                if not seen[dc_id]["jobno"] and option.get("jobno"):
+                    seen[dc_id]["jobno"] = str(option["jobno"]).strip()
+
+        data = list(seen.values())
+
+    return JsonResponse({
+        "status": True,
+        "message": "Success",
+        "count": len(data),
+        "data": data,
+    })
+
+def yarn_process_delivery(request, dcno=None):
+    selected_dcno = dcno if dcno is not None else request.GET.get("dcno")
+    queryset = ViewYarnProcessDelivery.objects.using('test').all()
+
+    if selected_dcno not in (None, ""):
+        selected_dcno = str(selected_dcno).strip()
+        data = list(queryset.filter(dcno=selected_dcno).values())
+    else:
+        options = (
+            queryset.values("dcno", "sup_name", "orderno")
+            .distinct()
+            .order_by("dcno")
+        )
+
+        seen = {}
+        for option in options:
+            dc_val = str(option.get("dcno") or "").strip()
+            if not dc_val:
+                continue
+
+            sup_val = (option.get("sup_name") or "").strip()
+            order_val = str(option.get("orderno") or "").strip()
+
+            if dc_val not in seen:
+                seen[dc_val] = {
+                    "dcno": dc_val,
+                    "sup_name": sup_val,
+                    "orderno": order_val,
+                }
+            else:
+                if not seen[dc_val]["sup_name"] and sup_val:
+                    seen[dc_val]["sup_name"] = sup_val
+                if not seen[dc_val]["orderno"] and order_val:
+                    seen[dc_val]["orderno"] = order_val
+
+        data = list(seen.values())
+
+    return JsonResponse({
+        "status": True,
+        "message": "Success",
+        "count": len(data),
+        "data": data,
+    })
 
 
 def knitting_del_print(request, dcno=None):
@@ -290,15 +387,96 @@ def mistake_qty_print(request, dcno=None):
         "data": data,
     })
 
-def unit_pc_delivery(request, dcno):
-    queryset = ViewUnitPcdelivery.objects.using('test').filter(dcno=dcno)
-    data = list(queryset.values())
-    return JsonResponse(data, safe=False)
+def unit_pc_delivery(request, dcno=None):
+    selected_dcno = dcno if dcno is not None else request.GET.get("dcno")
+    queryset = ViewUnitPcdelivery.objects.using('test').all()
 
-def CuttingSecFabric(request, dcno):
-    queryset = ViewCutsecFabricdelivery.objects.using('demo').filter(dcno=dcno)
-    data = list(queryset.values())
-    return JsonResponse(data, safe=False)
+    if selected_dcno not in (None, ""):
+        selected_dcno = str(selected_dcno).strip()
+        data = list(queryset.filter(dcno=selected_dcno).values())
+    else:
+        options = (
+            queryset.values("dcno", "tou", "jobno")
+            .distinct()
+            .order_by("-dcno")
+        )
+
+        seen = {}
+        for option in options:
+            dc_val = str(option.get("dcno") or "").strip()
+            if not dc_val:
+                continue
+
+            tou_val = (option.get("tou") or "").strip()
+            job_val = str(option.get("jobno") or "").strip()
+
+            if dc_val not in seen:
+                seen[dc_val] = {
+                    "dcno": dc_val,
+                    "tou": tou_val,
+                    "jobno": job_val,
+                }
+            else:
+                if not seen[dc_val]["tou"] and tou_val:
+                    seen[dc_val]["tou"] = tou_val
+                if not seen[dc_val]["jobno"] and job_val:
+                    seen[dc_val]["jobno"] = job_val
+
+        data = list(seen.values())
+
+    return JsonResponse({
+        "status": True,
+        "message": "Success",
+        "count": len(data),
+        "data": data,
+    })
+
+
+def CuttingSecFabric(request, dcno=None):
+    selected_dcno = dcno if dcno is not None else request.GET.get("dcno")
+    queryset = ViewCutsecFabricdelivery.objects.using('demo').all()
+
+    if selected_dcno not in (None, ""):
+        selected_dcno = str(selected_dcno).strip()
+        data = list(queryset.filter(dcno=selected_dcno).values())
+    else:
+        options = (
+            queryset.values("dcno", "delto", "jobno")
+            .distinct()
+            .order_by("dcno")
+        )
+
+        # Keep one clean record per DC No
+        seen = {}
+        for option in options:
+            dc_val = str(option.get("dcno") or "").strip()
+            if not dc_val:
+                continue
+
+            delto_val = (option.get("delto") or "").strip()
+            jobno_val = str(option.get("jobno") or "").strip()
+
+            if dc_val not in seen:
+                seen[dc_val] = {
+                    "dcno": dc_val,
+                    "delto": delto_val,
+                    "jobno": jobno_val,
+                }
+            else:
+                # Fill in if the first row for this DC had empty delto/jobno
+                if not seen[dc_val]["delto"] and delto_val:
+                    seen[dc_val]["delto"] = delto_val
+                if not seen[dc_val]["jobno"] and jobno_val:
+                    seen[dc_val]["jobno"] = jobno_val
+
+        data = list(seen.values())
+
+    return JsonResponse({
+        "status": True,
+        "message": "Success",
+        "count": len(data),
+        "data": data,
+    })
 
 
 def rib_delivery_print(request, dc=None):
@@ -402,15 +580,33 @@ def fabric_delivery_repl(request, dcno=None):
             .distinct()
             .order_by("-dcno")
         )
-        data = [
-            {
-                "dcno": option["dcno"],
-                "jobno": option["jobno"],
-                "from_dept": option["frm"],
-                "to_dept": option["todept"],
-            }
-            for option in dc_options
-        ]
+
+        seen = {}
+        for option in dc_options:
+            dc_val = option.get("dcno")
+            if dc_val is None:
+                continue
+
+            job_val = str(option.get("jobno") or "").strip()
+            frm_val = (option.get("frm") or "").strip()
+            to_val = (option.get("todept") or "").strip()
+
+            if dc_val not in seen:
+                seen[dc_val] = {
+                    "dcno": dc_val,
+                    "jobno": job_val,
+                    "from_dept": frm_val,
+                    "to_dept": to_val,
+                }
+            else:
+                if not seen[dc_val]["jobno"] and job_val:
+                    seen[dc_val]["jobno"] = job_val
+                if not seen[dc_val]["from_dept"] and frm_val:
+                    seen[dc_val]["from_dept"] = frm_val
+                if not seen[dc_val]["to_dept"] and to_val:
+                    seen[dc_val]["to_dept"] = to_val
+
+        data = list(seen.values())
 
     return JsonResponse({
         "status": True,
@@ -2196,3 +2392,26 @@ def unit_master_details(request, unitcode=None):
         "count": len(records),
         "data": records
     }, status=200)
+
+
+@require_GET
+def goods_vehicle_list(request):
+    qs = (
+        VueVech.objects.using("test")
+        .annotate(mcno_clean=Trim("mcno"))
+        .filter(
+            identityid__isnull=False,
+            mcno__isnull=False,
+            mcno_clean__startswith="VH/4W/",
+        )
+        .exclude(mcno_clean="")
+        .exclude(mcno_clean__iendswith="1111")
+    )
+
+    data = list(
+        qs.values("identityid", "mcno")
+        .distinct()
+        .order_by("mcno")
+    )
+
+    return JsonResponse(data, safe=False)

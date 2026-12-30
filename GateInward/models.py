@@ -12,7 +12,7 @@ class VueAccPodetails1(models.Model):
         db_table = 'vue_acc_podetails1'
 
 class VueAccPodetails(models.Model):
-    rowno = models.BigIntegerField(db_column='RowNo', blank=True, null=True)  # Field name made lowercase.
+    rowno = models.BigIntegerField(db_column='RowNo', primary_key=True)  # Field name made lowercase.
     companyid = models.SmallIntegerField(db_column='CompanyID')  # Field name made lowercase.
     year = models.SmallIntegerField(db_column='Year')  # Field name made lowercase.
     no = models.IntegerField(db_column='No')  # Field name made lowercase.
@@ -31,6 +31,7 @@ class VueAccPodetails(models.Model):
     duedate = models.DateTimeField(db_column='DueDate', blank=True, null=True)  # Field name made lowercase.
     name = models.CharField(db_column='Name', max_length=35, blank=True, null=True)  # Field name made lowercase.
     deliveryothers = models.CharField(db_column='DeliveryOthers', max_length=50, blank=True, null=True)  # Field name made lowercase.
+    grpname = models.CharField(db_column='GRPNAME', max_length=35, blank=True, null=True)  # Field name made lowercase.
     accname = models.CharField(max_length=35, blank=True, null=True)
     itemspec = models.CharField(db_column='Itemspec', max_length=50, blank=True, null=True)  # Field name made lowercase.
     szname = models.CharField(max_length=50, blank=True, null=True)
@@ -43,7 +44,7 @@ class VueAccPodetails(models.Model):
     hsncode = models.CharField(max_length=20, blank=True, null=True)
     tax = models.CharField(max_length=50, blank=True, null=True)
     amount = models.DecimalField(db_column='Amount', max_digits=19, decimal_places=4, blank=True, null=True)  # Field name made lowercase.
-    suuplierid = models.IntegerField( db_column='suuplierid',blank=True, null=True)
+    suuplierid = models.IntegerField(blank=True, null=True)
     supplier = models.CharField(max_length=35, blank=True, null=True)
     sadd1 = models.CharField(max_length=50, blank=True, null=True)
     sadd2 = models.CharField(max_length=50, blank=True, null=True)
@@ -56,6 +57,7 @@ class VueAccPodetails(models.Model):
         managed = False
         db_table = 'vue_acc_podetails'
 
+        
 class TrsGatemoduleInward(models.Model):
     module = models.CharField(db_column='Module', max_length=50)
     qr = models.CharField(primary_key=True, db_column='Qr_Code_Dtls', max_length=200)
@@ -182,9 +184,28 @@ class Accessories_Inward_Batch_Details_Master(models.Model):
     itemdescr = models.CharField(db_column='ItemDescr', max_length=500)
     qty = models.DecimalField(db_column='Qty', max_digits=18, decimal_places=4)
     avgwgt = models.DecimalField(db_column='AvgWgt', max_digits=18, decimal_places=4)
+    
+
+
     class Meta:
         managed = True
         db_table = 'Accessories_Inward_Batch_Details_Master'
 
 
-# class Accessories_Supprot
+class Accessories_Wasteage_Master(models.Model):
+    sl = models.AutoField(db_column='Sl', primary_key=True)
+    jobno = models.CharField(db_column='JobNo', max_length=50)
+    pono = models.IntegerField(db_column='PONo')
+    accgroup = models.CharField(db_column='AccGroup', max_length=100)
+    itemdescr = models.CharField(db_column='ItemDescr', max_length=500)
+    wastage_method = models.CharField(db_column='Wastage_Method', max_length=50)
+    totalwgt = models.DecimalField(db_column='TotalWgt', max_digits=18, decimal_places=4)
+    wastecount = models.CharField(db_column='WasteNo', max_length=50)
+    avgwgt = models.DecimalField(db_column='AvgWgt', max_digits=18, decimal_places=4)
+    Acc_count = models.IntegerField(db_column='Acc_count')
+
+
+    class Meta:
+        managed = True
+        db_table = 'Accessories_Wasteage_Master'
+     
