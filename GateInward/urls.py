@@ -15,4 +15,6 @@ urlpatterns = [
     path('accessories_inward_detail/<int:sl>/',views.accessories_inward_detail, name='accessories_inward_detail'),
     path("batches/", views.batch_list_create, name="batch-list-create"),
     path("batches/<int:sl>/", views.batch_detail_update_delete, name="batch-detail"),
+    path("accessories_wastage/", views.accessories_wastage_api, name="accessories-wastage-list"),
+    path("accessories_wastage/<int:sl>/", views.accessories_wastage_api, name="accessories-wastage-detail"),
 ]

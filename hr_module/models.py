@@ -428,3 +428,26 @@ class ViewEmployeePayslipDetails(models.Model):
     class Meta:
         managed = False
         db_table = 'view_employee_payslip_details'
+
+
+
+class EmpIdcard(models.Model):
+    empid = models.IntegerField(blank=True, null=True)
+    name = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    designation = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    division = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    doj = models.DateField(blank=True, null=True)
+    address = models.CharField(max_length=250, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    bld_grp = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    dob = models.DateField(blank=True, null=True)
+    emegency_ctc = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    pic = models.CharField(db_column='PIC', max_length=250, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    grade = models.CharField(db_column='GRADE', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    dept = models.CharField(db_column='DEPT', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    sl = models.AutoField(db_column='Sl', primary_key=True)  # Field name made lowercase.
+    ad = models.CharField(max_length=450, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'Emp_idcard'
+

@@ -202,7 +202,7 @@ DATABASES = {
     'default': {
         'ENGINE': 'mssql',
         'NAME': 'hfapi',
-        'USER': 'Sa',
+        'USER': 'sa',
         'PASSWORD': 'Hero@$@321',
         'HOST': '10.1.21.11',
         'PORT': '1433',
@@ -216,7 +216,7 @@ DATABASES = {
     'demo': {
         'ENGINE': 'mssql',
         'NAME': 'Tally2sql',
-        'USER': 'Sa',
+        'USER': 'sa',
         'PASSWORD': 'Hero@$@321',
         'HOST': '10.1.21.11',
         'PORT': '1433',
@@ -229,7 +229,7 @@ DATABASES = {
     'main': {
         'ENGINE': 'mssql',
         'NAME': 'Garmentrk',
-        'USER': 'Sa',
+        'USER': 'sa',
         'PASSWORD': 'Hero@$@321',
         'HOST': '10.1.21.11',
         'PORT': '1433',
@@ -242,7 +242,7 @@ DATABASES = {
     'mssql1' : {
         'ENGINE': 'mssql',
         'NAME': 'demo',
-        'USER': 'Sa',
+        'USER': 'sa',
         'PASSWORD': 'Hero@$@321',
         'HOST': '10.1.21.11',
         'PORT': '1433',
@@ -255,7 +255,7 @@ DATABASES = {
      'app' : {
         'ENGINE': 'mssql',
         'NAME': 'Django',
-        'USER': 'Sa',
+        'USER': 'sa',
         'PASSWORD': 'Hero@$@321',
         'HOST': '10.1.21.11',
         'PORT': '1433',
@@ -268,7 +268,7 @@ DATABASES = {
      'demo1': {
             'ENGINE': 'mssql',
             'NAME': 'NewPowerBi',
-            'USER': 'Sa',
+            'USER': 'sa',
             'PASSWORD': 'Hero@$@321',
             'HOST': '10.1.21.11',
             'PORT': '1433',
@@ -281,7 +281,7 @@ DATABASES = {
     'test': {
             'ENGINE': 'mssql',
             'NAME': 'testerphero',
-            'USER': 'Sa',
+            'USER': 'sa',
             'PASSWORD': 'Hero@$@321',
             'HOST': '10.1.21.11',
             'PORT': '1433',

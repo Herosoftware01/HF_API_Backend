@@ -2,13 +2,16 @@ import datetime
 import json
 from django.views.decorators.csrf import csrf_exempt
 from django.http import JsonResponse
-from .models import VueAccPodetails, VueAccPodetails1, TrsGatemoduleInward,Lotsticker, Accessories_Inward,Accessories_Inward_Batch,Accessories_Inward_Details,Accessories_Inward_Batch_Details_Master
+from .models import VueAccPodetails, VueAccPodetails1, TrsGatemoduleInward,Lotsticker, Accessories_Inward,Accessories_Inward_Batch,Accessories_Inward_Details,Accessories_Inward_Batch_Details_Master,Accessories_Wasteage_Master
 from django.views.decorators.csrf import csrf_exempt
 from django.db import transaction
 from django.utils.dateparse import parse_datetime,parse_date
 from decimal import Decimal
 from django.views.decorators.http import require_http_methods
 from django.shortcuts import get_object_or_404
+from decimal import Decimal, InvalidOperation
+
+from django.core.exceptions import ValidationError
 
 
 def parse_dt_or_date(value):
@@ -126,10 +129,11 @@ def acc_po_details(request):
     supplier = (request.GET.get("supplier") or "").strip()
     supplierid = (request.GET.get("supplierid") or "").strip()
     name = (request.GET.get("name") or "").strip()
+    grpname = (request.GET.get("grpname") or "").strip()
+    accname = (request.GET.get("accname") or "").strip()
 
     queryset = VueAccPodetails.objects.using("test").all()
 
-    # Validate supplier ID
     if supplierid and not supplierid.isdecimal():
         return JsonResponse({
             "status": False,
@@ -137,41 +141,50 @@ def acc_po_details(request):
             "data": [],
         }, status=400)
 
-    # 1. DETAIL MODE
-    if any([pono, year, orderno, styleno, supplier, supplierid, name]):
+    if pono and not pono.isdecimal():
+        return JsonResponse({
+            "status": False,
+            "message": "Invalid PO No",
+            "data": [],
+        }, status=400)
 
+    # 1. DETAIL MODE
+    if any([pono, year, orderno, styleno, supplier, supplierid, name, grpname, accname]):
         if pono:
             queryset = queryset.filter(pono=pono)
-
         if year:
             queryset = queryset.filter(year=year)
-
         if orderno:
             queryset = queryset.filter(orderno=orderno)
-
         if styleno:
             queryset = queryset.filter(styleno=styleno)
-
         if supplierid:
-            queryset = queryset.filter(supplierid=supplierid)
-
+            queryset = queryset.filter(suuplierid=supplierid)
         if supplier:
             queryset = queryset.filter(supplier=supplier)
-
         if name:
             queryset = queryset.filter(name=name)
+        if grpname:
+            queryset = queryset.filter(grpname=grpname)
+        if accname:
+            queryset = queryset.filter(accname=accname)
 
         data = list(queryset.values())
 
         for row in data:
             for field in ["date", "duedate"]:
                 value = row.get(field)
-
                 row[field] = (
                     value.strftime("%d-%m-%Y")
                     if value and hasattr(value, "strftime")
                     else value
                 )
+            if "supplierid" not in row and "suuplierid" in row:
+                row["supplierid"] = row["suuplierid"]
+            if row.get("grpname") is not None:
+                row["grpname"] = str(row["grpname"]).strip()
+            if row.get("accname") is not None:
+                row["accname"] = str(row["accname"]).strip()
 
         return JsonResponse({
             "status": True,
@@ -189,9 +202,11 @@ def acc_po_details(request):
         "duedate",
         "orderno",
         "styleno",
-        "supplierid",
+        "suuplierid",
         "supplier",
         "name",
+        "grpname",
+        "accname",
     )
 
     po_options = (
@@ -204,21 +219,24 @@ def acc_po_details(request):
     seen = set()
 
     for opt in po_options:
-
         po_val = str(opt.get("pono") or "").strip()
         year_val = str(opt.get("year") or "").strip()
         order_val = str(opt.get("orderno") or "").strip()
         supplier_val = str(opt.get("supplier") or "").strip()
         name_val = str(opt.get("name") or "").strip()
-        supplierid_val = opt.get("supplierid")
+        grpname_val = str(opt.get("grpname") or "").strip()
+        accname_val = str(opt.get("accname") or "").strip()
+        supplierid_val = opt.get("suuplierid")
 
-        # Prevent duplicate PO options
+        # Keep distinct PO + grpname + accname combinations
         key = (
             po_val,
             year_val,
             order_val,
             supplierid_val,
             supplier_val,
+            grpname_val,
+            accname_val,
         )
 
         if key in seen:
@@ -252,6 +270,8 @@ def acc_po_details(request):
             "supplierid": supplierid_val,
             "supplier": supplier_val,
             "name": name_val,
+            "grpname": grpname_val,
+            "accname": accname_val,
         })
 
     return JsonResponse({
@@ -882,3 +902,200 @@ def get_scale_weight(request):
             "status": False,
             "error": "Unable to read stable scale weight"
         }, status=503)
+
+REQUIRED_FIELDS = (
+    "jobno",
+    "pono",
+    "accgroup",
+    "itemdescr",
+    "wastage_method",
+    "totalwgt",
+    "wastecount",
+    "avgwgt",
+    "Acc_count",
+)
+DECIMAL_FIELDS = {"totalwgt", "avgwgt"}  # removed "wastage_method"
+INT_FIELDS = {"pono", "Acc_count"}
+
+
+def _serialize(obj):
+    return {
+        "sl": obj.sl,
+        "jobno": obj.jobno,
+        "pono": obj.pono,
+        "accgroup": obj.accgroup,
+        "itemdescr": obj.itemdescr,
+        "wastage_method": obj.wastage_method,  # returned directly as string
+        "totalwgt": str(obj.totalwgt),
+        "wastecount": obj.wastecount,
+        "avgwgt": str(obj.avgwgt),
+        "Acc_count": obj.Acc_count,
+    }
+
+
+def _parse_json(request):
+    if not request.body:
+        return {}
+    data = json.loads(request.body)
+    if not isinstance(data, dict):
+        raise ValueError("Request body must be a JSON object")
+    return data
+
+
+def _assign_field(obj, field, value):
+    if field in DECIMAL_FIELDS:
+        if isinstance(value, bool) or value is None or value == "":
+            raise ValueError(f"{field} must be a valid decimal number")
+        try:
+            setattr(obj, field, Decimal(str(value)))
+        except InvalidOperation as exc:
+            raise ValueError(f"{field} must be a valid decimal number") from exc
+    elif field in INT_FIELDS:
+        if isinstance(value, (bool, float)) or value is None or value == "":
+            raise ValueError(f"{field} must be an integer")
+        try:
+            setattr(obj, field, int(value))
+        except (ValueError, TypeError) as exc:
+            raise ValueError(f"{field} must be an integer") from exc
+    else:
+        if value is None or isinstance(value, (bool, list, dict)):
+            raise ValueError(f"{field} must be a string")
+        setattr(obj, field, str(value).strip())
+
+
+def _resolve_sl(path_sl, request, data=None):
+    if path_sl is not None:
+        return path_sl
+    if data and data.get("sl") is not None:
+        return data.get("sl")
+    return request.GET.get("sl")
+
+
+@csrf_exempt
+def accessories_wastage_api(request, sl=None):
+    # ---------- READ (GET) ----------
+    if request.method == "GET":
+        record_id = _resolve_sl(sl, request)
+        if record_id is not None:
+            try:
+                obj = Accessories_Wasteage_Master.objects.get(pk=int(record_id))
+                return JsonResponse({"data": _serialize(obj)}, status=200)
+            except (ValueError, TypeError):
+                return JsonResponse({"error": "Invalid sl value"}, status=400)
+            except Accessories_Wasteage_Master.DoesNotExist:
+                return JsonResponse({"error": "Record not found"}, status=404)
+
+        qs = Accessories_Wasteage_Master.objects.all().order_by("sl")
+        for param in ("jobno", "pono", "accgroup", "wastecount", "wastage_method"):
+            value = request.GET.get(param)
+            if value not in (None, ""):
+                try:
+                    qs = qs.filter(**{param: int(value) if param == "pono" else value})
+                except ValueError:
+                    return JsonResponse({"error": f"Invalid {param} filter"}, status=400)
+
+        records = [_serialize(item) for item in qs]
+        return JsonResponse({"count": len(records), "data": records}, status=200)
+
+    # Parse JSON body for write methods
+    try:
+        data = _parse_json(request)
+    except (json.JSONDecodeError, ValueError) as exc:
+        return JsonResponse({"error": str(exc) or "Invalid JSON payload"}, status=400)
+
+    # ---------- CREATE (POST) ----------
+    if request.method == "POST":
+        missing = [f for f in REQUIRED_FIELDS if f not in data or data[f] is None]
+        if missing:
+            return JsonResponse(
+                {"error": "Missing required fields", "fields": missing},
+                status=400,
+            )
+
+        obj = Accessories_Wasteage_Master()
+        try:
+            for field in REQUIRED_FIELDS:
+                _assign_field(obj, field, data[field])
+            obj.full_clean()
+            obj.save()
+        except ValidationError as exc:
+            return JsonResponse(
+                {"error": "Validation failed", "details": exc.message_dict},
+                status=400,
+            )
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+
+        return JsonResponse(
+            {"message": "Created successfully", "data": _serialize(obj)},
+            status=201,
+        )
+
+    # ---------- UPDATE (PUT / PATCH) ----------
+    if request.method in ("PUT", "PATCH"):
+        record_id = _resolve_sl(sl, request, data)
+        if record_id is None:
+            return JsonResponse({"error": "sl is required for update"}, status=400)
+
+        try:
+            obj = Accessories_Wasteage_Master.objects.get(pk=int(record_id))
+        except (ValueError, TypeError):
+            return JsonResponse({"error": "Invalid sl value"}, status=400)
+        except Accessories_Wasteage_Master.DoesNotExist:
+            return JsonResponse({"error": "Record not found"}, status=404)
+
+        if request.method == "PUT":
+            missing = [f for f in REQUIRED_FIELDS if f not in data or data[f] is None]
+            if missing:
+                return JsonResponse(
+                    {"error": "Missing required fields for PUT", "fields": missing},
+                    status=400,
+                )
+            fields_to_update = REQUIRED_FIELDS
+        else:
+            fields_to_update = [f for f in REQUIRED_FIELDS if f in data]
+            if not fields_to_update:
+                return JsonResponse(
+                    {"error": "No valid fields provided to update"},
+                    status=400,
+                )
+
+        try:
+            for field in fields_to_update:
+                _assign_field(obj, field, data[field])
+            obj.full_clean()
+            obj.save()
+        except ValidationError as exc:
+            return JsonResponse(
+                {"error": "Validation failed", "details": exc.message_dict},
+                status=400,
+            )
+        except ValueError as exc:
+            return JsonResponse({"error": str(exc)}, status=400)
+
+        return JsonResponse(
+            {"message": "Updated successfully", "data": _serialize(obj)},
+            status=200,
+        )
+
+    # ---------- DELETE (DELETE) ----------
+    if request.method == "DELETE":
+        record_id = _resolve_sl(sl, request, data)
+        if record_id is None:
+            return JsonResponse({"error": "sl is required for delete"}, status=400)
+
+        try:
+            obj = Accessories_Wasteage_Master.objects.get(pk=int(record_id))
+        except (ValueError, TypeError):
+            return JsonResponse({"error": "Invalid sl value"}, status=400)
+        except Accessories_Wasteage_Master.DoesNotExist:
+            return JsonResponse({"error": "Record not found"}, status=404)
+
+        deleted_sl = obj.sl
+        obj.delete()
+        return JsonResponse(
+            {"message": "Deleted successfully", "sl": deleted_sl},
+            status=200,
+        )
+
+    return JsonResponse({"error": f"Method {request.method} not allowed"}, status=405)
