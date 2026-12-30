@@ -8,7 +8,7 @@ from django.http import JsonResponse
 from rest_framework import status
 from rest_framework import viewsets
 from .models import GridSetting,DiWasg,DiWasg_img,TrsMaildtls, SyncfushionKanban, SyncfusionGantt, BlockEditor, FashionrResult, ViewAccinwpend
-from .models import ViewAccessoryDel, TmpQms, ViewCutBalpend, ViewAccpopending, OrderImages
+from .models import ViewAccessoryDel, TmpQms, ViewCutBalpend, ViewAccpopending, OrderImages, VueYarnPurchaseBalance
 from .serializers import GridSettingSerializer,TrsMaildtlsSerializer
 from rest_framework.permissions import IsAuthenticated  # optional
 import json
@@ -1131,3 +1131,10 @@ def FabricDetails(request):
         result.append(data)
 
     return JsonResponse(result, safe=False)
+
+def YarnPurchase_Balance(request):
+
+    queryset = VueYarnPurchaseBalance.objects.using('test').all()
+    data = list(queryset.values())
+
+    return JsonResponse(data, safe=False)

@@ -57,4 +57,5 @@ urlpatterns = [
     path('order_images/', views.Order_Images, name='Order Images'),
     path('order_images_combo/', views.Order_Images_Combo, name='Order Images Combo'),
     path('fabric-details/', views.FabricDetails, name='FabricDetails'),
+    path('yarn-purchase/', views.YarnPurchase_Balance, name='Yarn Purchase_Balance'),
 ]
