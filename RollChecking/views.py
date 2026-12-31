@@ -980,6 +980,7 @@ def save_mistake(data, files, obj=None):
 
     mist_code = data.get("mist_code", "").strip()
     mist_eng = data.get("mist_eng", "").strip()
+    serial = data.get("serial", "").strip()
 
     # Duplicate checking
     duplicate = MistakeMaster.objects.using("default").filter(
@@ -1003,6 +1004,7 @@ def save_mistake(data, files, obj=None):
         obj = MistakeMaster()
 
     obj.mist_code = mist_code
+    obj.serial = serial
     obj.mist_type = data.get("mist_type")
     obj.mist_eng = mist_eng
     obj.mist_ta = data.get("mist_ta")
@@ -1041,6 +1043,7 @@ def Mistake_Master(request):
             queryset.values(
                 "id",
                 "mist_code",
+                "serial",
                 "mist_type",
                 "mist_eng",
                 "mist_ta",
