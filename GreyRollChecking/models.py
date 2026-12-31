@@ -34,45 +34,6 @@ class CoraRollcheck(models.Model):
         managed = False
         db_table = 'cora_RollCheck'
 
-def coraroll_checking_image_filename(instance, filename):
-    ext = os.path.splitext(filename)[1].lower()
-
-    rlno = re.sub(r'[^a-zA-Z0-9_-]', '_', instance.rlno or '')
-
-    count = Image.objects.filter(
-        rlno=instance.rlno,
-    ).count() + 1
-
-    return f"{rlno}_img{count}{ext}"
-
-coraroll_checking_image_storage = FileSystemStorage(
-    location=settings.CORAROLL_CHECKING_IMAGES_ROOT,
-    base_url=settings.CORAROLL_CHECKING_IMAGES_URL
-)
-
-class Image(models.Model):
-    sl = models.AutoField(primary_key=True)
-    rlno = models.CharField(max_length=20)
-    jobno = models.CharField(max_length=30, blank=True, null=True)
-    image = models.ImageField(upload_to=coraroll_checking_image_filename, storage=coraroll_checking_image_storage, blank=True, null=True)
-
-
-class Defect(models.Model):
-    sl = models.AutoField(primary_key=True)
-    rlno = models.CharField(max_length=20)
-    jobno = models.CharField(max_length=30, blank=True, null=True)
-    defectcode = models.CharField(max_length=30)
-    defectname = models.CharField(max_length=100)
-    points = models.IntegerField(blank=True, null=True)
-    inches = models.IntegerField(blank=True, null=True)
-    holes = models.IntegerField(blank=True, null=True)
-    counts = models.IntegerField(blank=True, null=True)
-    meter= models.DecimalField(max_digits=18, decimal_places=2, blank=True, null=True)
-    tcounts = models.IntegerField(blank=True, null=True)
-    tpoints = models.IntegerField(blank=True, null=True)
-    entrytype = models.CharField(max_length=30, blank=True, null=True)
-    date = models.DateTimeField(auto_now_add=True)
-
 class Details(models.Model):
     sl = models.AutoField(primary_key=True)
     date =  models.DateTimeField(auto_now_add = True)
@@ -102,3 +63,40 @@ class Details(models.Model):
                 name='unique_rlno_jobno'
             )
         ]
+
+def coraroll_checking_image_filename(instance, filename):
+    ext = os.path.splitext(filename)[1].lower()
+
+    rlno = re.sub(r'[^a-zA-Z0-9_-]', '_', instance.checking_detail.rlno or '')
+
+    count = Image.objects.filter(
+        checking_detail=instance.checking_detail
+    ).count() + 1
+
+    return f"{rlno}_img{count}{ext}"
+
+coraroll_checking_image_storage = FileSystemStorage(
+    location=settings.CORAROLL_CHECKING_IMAGES_ROOT,
+    base_url=settings.CORAROLL_CHECKING_IMAGES_URL
+)
+
+class Image(models.Model):
+    sl = models.AutoField(primary_key=True)
+    checking_detail = models.ForeignKey(Details, on_delete=models.CASCADE, related_name="images", db_column='checking_detail_id', blank=True, null=True)
+    image = models.ImageField(upload_to=coraroll_checking_image_filename, storage=coraroll_checking_image_storage, blank=True, null=True)
+
+
+class Defect(models.Model):
+    sl = models.AutoField(primary_key=True)
+    checking_detail = models.ForeignKey(Details, on_delete=models.CASCADE, related_name="defects", db_column='checking_detail_id', blank=True, null=True)
+    defectcode = models.CharField(max_length=30)
+    defectname = models.CharField(max_length=100)
+    points = models.IntegerField(blank=True, null=True)
+    inches = models.IntegerField(blank=True, null=True)
+    holes = models.IntegerField(blank=True, null=True)
+    counts = models.IntegerField(blank=True, null=True)
+    meter= models.DecimalField(max_digits=18, decimal_places=2, blank=True, null=True)
+    tcounts = models.IntegerField(blank=True, null=True)
+    tpoints = models.IntegerField(blank=True, null=True)
+    entrytype = models.CharField(max_length=30, blank=True, null=True)
+    date = models.DateTimeField(auto_now_add=True)
