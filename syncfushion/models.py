@@ -325,3 +325,25 @@ class OrderImages(models.Model):
     class Meta:
         managed = False
         db_table = 'Order_Images'
+
+class VueYarnPurchaseBalance(models.Model):
+    orderno = models.CharField(db_column='OrderNo', max_length=50)
+    yarnid = models.IntegerField(db_column='YarnID', primary_key=True)
+    yarn_name = models.CharField(db_column='Yarn Name', max_length=35)
+    colourid = models.IntegerField(db_column='ColourID')
+    colourname = models.CharField(db_column='ColourName', max_length=50)
+    reqd = models.DecimalField(db_column='Reqd', max_digits=38, decimal_places=4, blank=True, null=True)
+    pokgs = models.DecimalField(max_digits=38, decimal_places=4)
+    reckgs = models.DecimalField(max_digits=38, decimal_places=4)
+    trs = models.DecimalField(max_digits=38, decimal_places=4)
+    pobalance = models.DecimalField(db_column='POBalance', max_digits=38, decimal_places=4, blank=True, null=True)
+    pobalance_per = models.DecimalField(db_column='POBalance_Per', max_digits=18, decimal_places=2, blank=True, null=True)
+    recdbalance = models.DecimalField(db_column='RecDBalance', max_digits=38, decimal_places=4, blank=True, null=True)
+    recdbalance_per = models.DecimalField(db_column='RecDBalance_Per', max_digits=18, decimal_places=2, blank=True, null=True)
+    millname = models.CharField(db_column='MillName', max_length=35)
+    suppliername = models.CharField(db_column='SupplierName', max_length=35)
+    pono = models.IntegerField(db_column='PONO')
+
+    class Meta:
+        managed = False
+        db_table = 'vue_yarn_purchase_balance'
