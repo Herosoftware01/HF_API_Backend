@@ -58,4 +58,9 @@ urlpatterns = [
     path('order_images_combo/', views.Order_Images_Combo, name='Order Images Combo'),
     path('fabric-details/', views.FabricDetails, name='FabricDetails'),
     path('yarn-purchase/', views.YarnPurchase_Balance, name='Yarn Purchase_Balance'),
+    path('fabric-pending/', views.FabricPending, name='Fabric Pending'),
+    path('knit-pending/', views.KnittingPending, name='Knitting Pending'),
+    path('fabric-summary/', views.FabricSummary, name='Fabric Summary'),
+    path('knit-outstanding/', views.KnittingOutstanding, name='Knitting Outstanding'),
+    path('fabric-outstanding/', views.FabricOutstanding, name='Fabric Outstanding'),
 ]

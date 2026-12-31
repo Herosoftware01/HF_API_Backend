@@ -9,6 +9,7 @@ from rest_framework import status
 from rest_framework import viewsets
 from .models import GridSetting,DiWasg,DiWasg_img,TrsMaildtls, SyncfushionKanban, SyncfusionGantt, BlockEditor, FashionrResult, ViewAccinwpend
 from .models import ViewAccessoryDel, TmpQms, ViewCutBalpend, ViewAccpopending, OrderImages, VueYarnPurchaseBalance
+from .models import VueFabricprsPending, VueKnittingPendingSummary, VueFabricpodSummary, VueKnittingOutstanding, VueFabricOutstanding
 from .serializers import GridSettingSerializer,TrsMaildtlsSerializer
 from rest_framework.permissions import IsAuthenticated  # optional
 import json
@@ -1133,8 +1134,31 @@ def FabricDetails(request):
     return JsonResponse(result, safe=False)
 
 def YarnPurchase_Balance(request):
-
     queryset = VueYarnPurchaseBalance.objects.using('test').all()
     data = list(queryset.values())
+    return JsonResponse(data, safe=False)
 
+def FabricPending(request):
+    queryset = VueFabricprsPending.objects.using('test').all()
+    data = list(queryset.values())
+    return JsonResponse(data, safe=False)
+
+def KnittingPending(request):
+    queryset = VueKnittingPendingSummary.objects.using('test').all()
+    data = list(queryset.values())
+    return JsonResponse(data, safe=False)
+
+def FabricSummary(request):
+    queryset = VueFabricpodSummary.objects.using('test').all()
+    data = list(queryset.values())
+    return JsonResponse(data, safe=False)
+
+def KnittingOutstanding(request):
+    queryset = VueKnittingOutstanding.objects.using('test').all()
+    data = list(queryset.values())
+    return JsonResponse(data, safe=False)
+
+def FabricOutstanding(request):
+    queryset = VueFabricOutstanding.objects.using('test').all()
+    data = list(queryset.values())
     return JsonResponse(data, safe=False)
