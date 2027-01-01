@@ -508,23 +508,43 @@ class Cont_employee(models.Model):
         with transaction.atomic(using='default'):
 
             # Lock existing employees of this contractor
-            last = (
+            codes = list(
                 Cont_employee.objects.using('default')
                 .select_for_update()
                 .filter(con_id=self.con_id)
-                .order_by('-id')
-                .first()
+                .values_list('code', flat=True)
             )
-            new_seq = 1
-            if last and last.code:
-                try:
-                    last_seq = int(last.code[len(prefix):])
-                    new_seq = last_seq + 1
 
-                except (ValueError, TypeError):
-                    new_seq = 1
+            # Older codes used only the last 2 digits of the contract id
+            # (630 -> 3001); they do not count towards the new sequence.
+            sequences = [
+                int(code[len(prefix):])
+                for code in codes
+                if code.startswith(prefix)
+                and len(code) >= len(prefix) + 2
+                and code[len(prefix):].isdigit()
+            ]
+            start = max(sequences, default=0) + 1
 
-            self.code = f"{prefix}{new_seq:02d}"
+            # Staff codes share the same number range, and a staff record wins
+            # when a code is looked up, so skip codes already in use.
+            candidates = [f"{prefix}{seq:02d}" for seq in range(start, start + 200)]
+            taken = {
+                str(code).strip()
+                for code in Empwisesal.objects.using('main')
+                .filter(code__in=candidates)
+                .values_list('code', flat=True)
+            }
+            taken.update(
+                Cont_employee.objects.using('default')
+                .filter(code__in=candidates)
+                .values_list('code', flat=True)
+            )
+            new_code = next((c for c in candidates if c not in taken), None)
+            if new_code is None or len(new_code) > 10:
+                raise ValidationError("No free employee code for this contract.")
+
+            self.code = new_code
 
             kwargs['using'] = 'default'
 
