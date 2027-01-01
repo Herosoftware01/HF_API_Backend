@@ -7,7 +7,8 @@ ViewYarnProcessDelivery,VueAccProcDel,
 ViewAccinwardVerification,ViewFabricDeliveryProcess,
 ViewMistakeqtyPrint,ViewUnitPcdelivery,VueRibDeliveryDetails,ViewGdwnFabricDeliveryPlan,
 TrsApidtls,ViewFabricDeliveryRepl,HerofashionUser,Holiday,RoleModulePermission,Unit_Campaus_Master,MasUnit,
-Dc_Reciver_Verify,ViewGeneralDeiveryType1,ViewGenStockIssue,ModuleMaster,DC_inch_Verify_module_pre,ViewAccBillDetails,VueVech)
+Dc_Reciver_Verify,ViewGeneralDeiveryType1,ViewGenStockIssue,ModuleMaster,
+DC_inch_Verify_module_pre,ViewAccBillDetails,VueVech,Msuppliers,Mstaffdtls)
 import json
 from django.views.decorators.csrf import csrf_exempt
 from django.forms.models import model_to_dict
@@ -23,7 +24,9 @@ from django.views.decorators.http import require_http_methods
 import re
 from django.db.models import Max
 from django.views.decorators.http import require_GET
-from django.db.models.functions import Trim
+from django.db.models.functions import Trim,LTrim
+from django.db.models import Q
+
 
 def cutting_del_print(request, id=None):
     selected_id = id if id is not None else request.GET.get("id")
@@ -728,7 +731,6 @@ def gate_module_api(request, pk=None):
         return response
 
     # ---------------- GET ----------------
-    # ---------------- GET ----------------
     if request.method == "GET":
         if pk:
             try:
@@ -762,8 +764,7 @@ def gate_module_api(request, pk=None):
             item = model_to_dict(obj)
             if obj.date:
                 item["date"] = obj.date.strftime("%Y-%m-%d %H:%M:%S")
-            # Attach next_sl so the frontend can preview it before saving
-            item["next_sl"] = next_sl 
+            item["next_sl"] = next_sl
             data.append(item)
 
         return JsonResponse({"status": True, "count": len(data), "data": data, "next_sl": next_sl})
@@ -787,10 +788,9 @@ def gate_module_api(request, pk=None):
             print_date_val = body.get("print_delivery_date")
             gate_date_val = body.get("gate_delivery_date")
             inch_verify_date = body.get("inch_verify_date")
-            without_iv_date = body.get("without_iv_date")
 
             parsed_date = parse_datetime(date_val) if date_val else None
-            
+
             # --- Auto-generate daily SL ---
             new_sl = 1
             if parsed_date:
@@ -798,13 +798,13 @@ def gate_module_api(request, pk=None):
                 max_sl_dict = TrsGatemodule.objects.using("demo").filter(
                     date__date=record_date
                 ).aggregate(Max('sl'))
-                
+
                 current_max = max_sl_dict.get('sl__max') or 0
                 new_sl = current_max + 1
 
                 if new_sl > 500:
                     return JsonResponse({
-                        "status": False, 
+                        "status": False,
                         "message": "Daily limit of 500 records reached."
                     }, status=400)
 
@@ -822,6 +822,8 @@ def gate_module_api(request, pk=None):
                 kg=body.get("kg"),
                 mtrs=body.get("mtrs"),
                 verify=body.get("verify"),
+                vehicle=body.get("vehicle"),
+                driver=body.get("driver"),
                 print_delivery_date=parse_datetime(print_date_val) if print_date_val else None,
                 gate_delivery_date=parse_datetime(gate_date_val) if gate_date_val else None,
                 prepered=body.get("prepered"),
@@ -832,7 +834,7 @@ def gate_module_api(request, pk=None):
                 inch_remakrs_date=body.get("inch_remakrs_date"),
                 sl=new_sl,
                 without_inch_verify=body.get("without_inch_verify", False),
-                without_iv_date=body.get("without_iv_date")
+                without_iv_date=body.get("without_iv_date"),
             )
 
             return JsonResponse({"status": True, "message": "Dc Created Successfully"}, status=201)
@@ -840,7 +842,6 @@ def gate_module_api(request, pk=None):
         except Exception as e:
             return JsonResponse({"status": False, "message": str(e)}, status=400)
 
-    # ---------------- PUT / PATCH ----------------
     # ---------------- PUT / PATCH ----------------
     elif request.method in ["PUT", "PATCH"]:
         if not pk:
@@ -853,21 +854,26 @@ def gate_module_api(request, pk=None):
             body = json.loads(request.body)
             obj = TrsGatemodule.objects.using("demo").get(pk=pk)
 
-            # Update original fields
             if "verify" in body:
                 obj.verify = body["verify"]
-            
+
+            if "vehicle" in body:
+                obj.vehicle = body["vehicle"]
+
+            if "driver" in body:
+                obj.driver = body["driver"]
+
             if "gate_delivery_date" in body:
                 date_str = body["gate_delivery_date"]
                 obj.gate_delivery_date = parse_datetime(date_str) if date_str else None
 
             if "fhero" in body:
                 obj.fhero = body["fhero"]
-                
+
             if "inch_verify_date" in body:
                 date_str = body["inch_verify_date"]
                 obj.inch_verify_date = parse_datetime(date_str) if date_str else None
-                
+
             if "inch_verify_status" in body:
                 obj.inch_verify_status = body["inch_verify_status"]
 
@@ -876,7 +882,7 @@ def gate_module_api(request, pk=None):
 
             if "inch_remakrs_date" in body:
                 obj.inch_remakrs_date = body["inch_remakrs_date"]
-                
+
             if "without_inch_verify" in body:
                 obj.without_inch_verify = body["without_inch_verify"]
 
@@ -884,10 +890,7 @@ def gate_module_api(request, pk=None):
                 obj.without_iv_date = body["without_iv_date"]
 
             # --- AUTO-GENERATE SL ON GATE VERIFICATION ---
-            # Generate SL only if this is a standard verify (not just an inch-bypass logging attempt) 
-            # and it doesn't already have an SL.
             if "verify" in body and not obj.sl and body.get("without_inch_verify") is not True:
-                # Group by today's date based on gate_delivery_date to reset daily
                 record_date = datetime.now().date()
                 if obj.gate_delivery_date:
                     record_date = obj.gate_delivery_date.date()
@@ -895,16 +898,16 @@ def gate_module_api(request, pk=None):
                 max_sl_dict = TrsGatemodule.objects.using("demo").filter(
                     gate_delivery_date__date=record_date
                 ).aggregate(Max('sl'))
-                
+
                 current_max = max_sl_dict.get('sl__max') or 0
                 new_sl = current_max + 1
 
                 if new_sl > 500:
                     return JsonResponse({
-                        "status": False, 
+                        "status": False,
                         "message": "Daily limit of 500 records reached."
                     }, status=400)
-                    
+
                 obj.sl = new_sl
 
             obj.save(using="demo")
@@ -912,7 +915,9 @@ def gate_module_api(request, pk=None):
             return JsonResponse({
                 "status": True,
                 "message": "Verification saved successfully",
-                "sl": obj.sl  # Pass the generated SL back to React
+                "sl": obj.sl,
+                "vehicle": obj.vehicle,
+                "driver": obj.driver,
             }, status=200)
 
         except TrsGatemodule.DoesNotExist:
@@ -920,7 +925,6 @@ def gate_module_api(request, pk=None):
         except Exception as e:
             return JsonResponse({"status": False, "message": str(e)}, status=400)
 
-        
     # ---------------- FALLBACK ----------------
     return JsonResponse({
         "status": False,
@@ -2415,3 +2419,73 @@ def goods_vehicle_list(request):
     )
 
     return JsonResponse(data, safe=False)
+
+def master_supplier(request):
+    try:
+        exclude_filter = Q(clean_name__istartswith='z')
+
+        for i in range(10):
+            exclude_filter |= Q(clean_name__startswith=str(i))
+
+        queryset = Msuppliers.objects.using('test').alias(
+            clean_name=LTrim('name')
+        ).exclude(
+            exclude_filter & ~Q(id__in=[11480, 1228, 11297])
+        )
+
+        code = request.GET.get('suppliercode')
+        name = request.GET.get('suppliername')
+
+        if code:
+            queryset = queryset.filter(code__icontains=code)
+
+        if name:
+            queryset = queryset.filter(name__icontains=name)
+
+        records = list(queryset.order_by('name').values())
+
+        return JsonResponse({
+            "success": True,
+            "count": len(records),
+            "data": records
+        })
+
+    except Exception as e:
+        return JsonResponse({
+            "success": False,
+            "message": str(e)
+        }, status=500)
+
+
+def driver_staff_details(request):
+    try:
+        queryset = Mstaffdtls.objects.using('default').filter(
+            Q(designation__icontains='Driver') |
+            Q(designation__icontains='Electrical Superintendent'),
+            status='Working'
+        )
+
+        staffcode = request.GET.get('staffcode')
+        staffname = request.GET.get('staffname')
+
+        if staffcode:
+            queryset = queryset.filter(code=staffcode)
+
+        if staffname:
+            queryset = queryset.filter(name__icontains=staffname)
+
+        records = list(queryset.order_by('name').values(
+            'code', 'name', 'dept', 'designation', 'mobile', 'status'
+        ))
+
+        return JsonResponse({
+            "success": True,
+            "count": len(records),
+            "data": records
+        })
+
+    except Exception:
+        return JsonResponse({
+            "success": False,
+            "message": "Unable to fetch staff details"
+        }, status=500)

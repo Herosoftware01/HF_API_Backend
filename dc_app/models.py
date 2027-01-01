@@ -513,14 +513,18 @@ class TrsGatemodule(models.Model):
     inch_reject_remakrs = models.TextField(db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
     inch_remakrs_date = models.DateTimeField(blank=True, null=True)
     verify = models.CharField(db_column='Verify', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    vehicle = models.CharField(db_column='Vehicle', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    driver = models.CharField(db_column='Driver', max_length=150, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
     gate_delivery_date = models.DateTimeField(db_column='Gate_Delivery_date', blank=True, null=True)  # Field name made lowercase.
     sl = models.IntegerField(blank=True, null=True)
     without_inch_verify = models.BooleanField()
     without_iv_date = models.DateTimeField(blank=True, null=True)
+   
 
     class Meta:
         managed = False
         db_table = 'Trs_Gatemodule'
+
 
 class ViewAccinwardVerification(models.Model):
     slno = models.BigIntegerField(db_column='SNo', primary_key=True)  # Field name made lowercase.
@@ -809,3 +813,46 @@ class VueVech(models.Model):
     class Meta:
         managed = False
         db_table = 'vue_vech'
+
+class Msuppliers(models.Model):
+    id = models.AutoField(db_column='ID', primary_key=True)  # Field name made lowercase.
+    name = models.CharField(db_column='Name', unique=True, max_length=35, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    alias = models.CharField(db_column='Alias', unique=True, max_length=15, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    code = models.CharField(db_column='Code', max_length=10, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+
+    class Meta:
+        managed = False
+        db_table = 'mSuppliers'
+
+
+class Mstaffdtls(models.Model):
+    code = models.IntegerField(primary_key=True)
+    name = models.CharField(max_length=150, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    dept = models.CharField(max_length=150, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    designation = models.CharField(max_length=150, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    joindt = models.DateTimeField(blank=True, null=True)
+    resigndt = models.DateTimeField(blank=True, null=True)
+    status = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    mail = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    address = models.CharField(max_length=250, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    dob = models.DateTimeField(blank=True, null=True)
+    mobile = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    emccontact = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    gender = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    actdept = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    actcat = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    hod = models.IntegerField(blank=True, null=True)
+    contactupdate = models.CharField(max_length=1, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    contactid = models.CharField(max_length=20, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    padd1 = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    padd2 = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    pcity = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    pstate = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    ppincode = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    adob = models.DateTimeField(blank=True, null=True)
+    photo_url = models.CharField(max_length=500, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    urlverify = models.CharField(max_length=1, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'mStaffdtls'

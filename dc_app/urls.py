@@ -61,5 +61,7 @@ urlpatterns = [
     path("dc_inch_verify_module_pre/",views.dc_inch_verify_module_pre_api,name="dc_inch_verify_module_pre_api"), 
     path("dc_inch_verify_module_pre/<int:id>/",views.dc_inch_verify_module_pre_api,name="dc_inch_verify_module_pre_api_by_id"),
     path("goods_vehicle_list/", views.goods_vehicle_list, name="goods_vehicle_list"),
+    path("supplier_list/", views.master_supplier, name="master_supplier"),
+    path("driver_list/", views.driver_staff_details, name="driver_staff_details"),
 
 ]
