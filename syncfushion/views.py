@@ -10,6 +10,7 @@ from rest_framework import viewsets
 from .models import GridSetting,DiWasg,DiWasg_img,TrsMaildtls, SyncfushionKanban, SyncfusionGantt, BlockEditor, FashionrResult, ViewAccinwpend
 from .models import ViewAccessoryDel, TmpQms, ViewCutBalpend, ViewAccpopending, OrderImages, VueYarnPurchaseBalance
 from .models import VueFabricprsPending, VueKnittingPendingSummary, VueFabricpodSummary, VueKnittingOutstanding, VueFabricOutstanding
+from .models import YarnStockSummary, CoraStockRunning
 from .serializers import GridSettingSerializer,TrsMaildtlsSerializer
 from rest_framework.permissions import IsAuthenticated  # optional
 import json
@@ -1160,5 +1161,15 @@ def KnittingOutstanding(request):
 
 def FabricOutstanding(request):
     queryset = VueFabricOutstanding.objects.using('test').all()
+    data = list(queryset.values())
+    return JsonResponse(data, safe=False)
+
+def Yarn_StockSummary(request):
+    queryset = YarnStockSummary.objects.using('demo').all()
+    data = list(queryset.values())
+    return JsonResponse(data, safe=False)
+
+def Cora_StockRunning(request):
+    queryset = CoraStockRunning.objects.using('test').all()
     data = list(queryset.values())
     return JsonResponse(data, safe=False)
