@@ -772,7 +772,7 @@ class EmployeeAPIView(APIView):
             employees = employees.exclude(code__in=online_emp_codes)
             contractors = contractors.exclude(code__in=online_emp_codes)
             
-        employees = employees.values('code', 'name', 'photo', 'dept', 'shift_contract')
+        employees = employees.values('code', 'name', 'photo', 'dept', 'shift_contract', 'pcsrate')
 
         staff_url = settings.STAFF_IMAGES_URL.rstrip('/')
 
@@ -793,6 +793,7 @@ class EmployeeAPIView(APIView):
                 "source": "empwisesal",
                 # Empwisesal.Shift_Contract: S = Shift, C = Contract
                 "emp_type": (emp.get('shift_contract') or 'S').strip().upper() or 'S',
+                "pcsrate": (emp.get('pcsrate') or '').strip().lower() == 'yes',
             }
             if include_online:
                 employee_data["online_allocation"] = online_allocations.get(str(emp["code"]))
@@ -818,6 +819,7 @@ class EmployeeAPIView(APIView):
                 "photo": None,
                 "source": "contract_employee",
                 "emp_type": "C",
+                "pcsrate": False,
             }
             if include_online:
                 employee_data["online_allocation"] = online_allocations.get(str(emp.code))

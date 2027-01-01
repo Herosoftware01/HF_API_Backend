@@ -59,6 +59,7 @@ class Assembly_data(models.Model):
     allocate_id = models.IntegerField()
     emp_type = models.CharField(max_length=10)
     inward_status = models.BooleanField(default=False)
+    contract_id = models.IntegerField(blank=True, null=True)
     
     # process_des = models.CharField(max_length=500)
 

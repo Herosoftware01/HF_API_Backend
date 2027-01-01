@@ -9,7 +9,7 @@ from django.db import DatabaseError, transaction
 from django.core.exceptions import ValidationError
 from imp_reports.models import UnitBundlereport
 from bundle_tracking.models import TrsMcutstickerprod,MasUnit,MasTopbottom
-from qcapp.models import Unit,Line,machine_details,emp_allocate,Empwisesal,MachineAllocation
+from qcapp.models import Unit,Line,machine_details,emp_allocate,Empwisesal,MachineAllocation,Cont_employee
 from .models import Assembly_data,elastic_cut_sticker,ViewFabricfoldingRibdetails,ViewCuttingQtyDetailsLotUnit,ViewUnitFoldDeliveryDetails,ViewElasticCons,ViewCuttingQtyDetailsUnit,ViewOrdersummaryUnit,ViewCuttingQtyDetails,ViewOrdersummary,ViewAccessoryorderqtyElastic,elastic_cons,bundle_transfer,end_line_data, unit_input,ViewOrderdetails,sub_bundle_unit_transfer, Msizes,dependency,dependency_data,PreporatoryEntry,ViewRibdelPreparatory,RibdelEntry,VueCutPlnStat,Elastic_cutting_qty,Elastic_cutting_qty_details,ElasticDelivery,ElasticDeliveryDetails,ViewRibdeliveryDetails,neck_rip_data,neck_rip_stock,ViewPcswgtNeckSeri
 from django.utils.dateparse import parse_date, parse_datetime
 from django.utils import timezone
@@ -3792,6 +3792,15 @@ class SaveAssemblyAPIView(APIView):
             if assembly_emp_type not in ('S', 'C'):
                 from qcapp.views import resolve_emp_type
                 assembly_emp_type = resolve_emp_type(emp_code)
+            # Contract employee -> contractor id from Cont_employee (None if not listed there)
+            contract_id = None
+            if assembly_emp_type == 'C':
+                contract_id = (
+                    Cont_employee.objects.using('default')
+                    .filter(code=str(emp_code).strip())
+                    .values_list('con_id', flat=True)
+                    .first()
+                )
             Assembly_data.objects.bulk_create([
                 Assembly_data(
                     unit=unit,
@@ -3816,6 +3825,7 @@ class SaveAssemblyAPIView(APIView):
                     entry_mode=entry_mode,
                     allocate_id=allocate_id,
                     emp_type=assembly_emp_type,
+                    contract_id=contract_id,
                 )
                 for bundle, description in bundle_process_pairs(
                     [bundles_by_id[bundle_id] for bundle_id in unique_ids],

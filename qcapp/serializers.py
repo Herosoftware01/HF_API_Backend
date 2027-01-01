@@ -142,6 +142,7 @@ class MachineAllocationSerializer(serializers.ModelSerializer):
                 "status": latest_emp.status,
                 "photo":photo_url,
                 "emp_type": emp_type,
+                "pcsrate": bool(emp_details) and (emp_details.pcsrate or '').strip().lower() == 'yes',
                 "allocated_at": latest_emp.date,
                 "status_history": status_history,
             }

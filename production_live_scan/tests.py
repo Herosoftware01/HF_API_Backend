@@ -586,7 +586,7 @@ class ElasticAssemblyBundleTests(SimpleTestCase):
         )
         allocation_query = MagicMock()
         allocation_query.filter.return_value = allocation_query
-        allocation_query.first.return_value = SimpleNamespace(seq="Elastic Attach")
+        allocation_query.first.return_value = SimpleNamespace(seq="Elastic Attach", date=None)
 
         with (
             patch("production_live_scan.views.Unit.objects.filter") as unit_filter,
@@ -1066,7 +1066,7 @@ class KgsAssemblyStockTests(SimpleTestCase):
 
 
 class AssemblySavePreparatoryStockTests(SimpleTestCase):
-    def save_with_stock_result(self, stock_result, stock_part="Elastic"):
+    def save_with_stock_result(self, stock_result, stock_part="Elastic", emp_type="S"):
         lot = "2" if stock_part == "Neck Rib" else "8" if stock_part == "Rope" else "LOT-1"
         request = SimpleNamespace(
             data={
@@ -1102,7 +1102,9 @@ class AssemblySavePreparatoryStockTests(SimpleTestCase):
         allocation_query.filter.return_value = allocation_query
         allocation_query.first.return_value = SimpleNamespace(
             seq="Current assembly process",
-            machine=SimpleNamespace(Identity="MC-1"),
+            machine=SimpleNamespace(id=7, Identity="MC-1"),
+            date=None,
+            emp_type=emp_type,
         )
         input_queryset = MagicMock()
         input_queryset.filter.return_value = input_queryset
@@ -1173,6 +1175,7 @@ class AssemblySavePreparatoryStockTests(SimpleTestCase):
                 "production_live_scan.views",
                 get_rope_stock_by_color_size_lot=DEFAULT,
                 deduct_rope_stock_for_bundles=DEFAULT,
+                prepare_kgs_stock_deduction=MagicMock(return_value=(None, None, None)),
             ) as rope_stock_mocks,
         ):
             unit_filter.return_value.first.return_value = SimpleNamespace(id=4, name="Unit-4")
@@ -1210,6 +1213,27 @@ class AssemblySavePreparatoryStockTests(SimpleTestCase):
         self.assertEqual(response.status_code, 200)
         deduct_stock.assert_called_once()
         assembly_create.assert_called_once()
+
+    def saved_contract_id(self, emp_type):
+        with (
+            patch("production_live_scan.views.Cont_employee.objects.using") as contract_source,
+        ):
+            lookup = contract_source.return_value.filter.return_value
+            lookup.values_list.return_value.first.return_value = 918
+            response, _, assembly_create, _, _, _ = self.save_with_stock_result(
+                (None, None), emp_type=emp_type
+            )
+
+        self.assertEqual(response.status_code, 200)
+        rows = assembly_create.call_args.args[0]
+        self.assertTrue(rows)
+        return {row.contract_id for row in rows}
+
+    def test_contract_employee_saves_contract_id(self):
+        self.assertEqual(self.saved_contract_id("C"), {918})
+
+    def test_shift_employee_saves_no_contract_id(self):
+        self.assertEqual(self.saved_contract_id("S"), {None})
 
     def test_assembly_save_does_not_save_when_prep_stock_is_insufficient(self):
         response, deduct_stock, assembly_create, _, _, _ = self.save_with_stock_result(
