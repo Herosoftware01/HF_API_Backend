@@ -34,7 +34,7 @@ from datetime import time as time_cls, datetime as datetime_cls, timedelta
 from collections import defaultdict
 from herofashion.models import User
 from datetime import date
-
+from django.db.models import Q
 from django.db import transaction, IntegrityError
 from django.db.models import Max
 
@@ -759,7 +759,13 @@ class EmployeeAPIView(APIView):
                 ).values_list("emp_code", flat=True)
             )
 
-        employees = Empwisesal.objects.using('main').filter(status='working',shift_contract='S')
+        # employees = Empwisesal.objects.using('main').filter(status='working',shift_contract='S')
+        employees = Empwisesal.objects.using('main').filter(
+            status='working'
+        ).filter(
+            Q(shift_contract='S') |
+            Q(shift_contract='C', pcsrate='yes')
+        )
         contractors = Cont_employee.objects.using("default").all()
         
         if not include_online:
