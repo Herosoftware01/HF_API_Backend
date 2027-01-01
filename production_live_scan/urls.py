@@ -23,6 +23,7 @@ urlpatterns = [
     path('elastic-assembly-bundles/', views.get_elastic_assembly_bundles, name='elastic_assembly_bundles'),
     path('verify-elastic-assembly-bundles/', views.verify_elastic_assembly_bundles, name='verify_elastic_assembly_bundles'),
     path('save-assembly/', views.save_assembly, name='save-assembly'),
+    path('verify-assembly-password/', views.verify_assembly_password, name='verify-assembly-password'),
     path('save-bundles/', UnitInputAPIView.as_view(), name='save-bundles'),
     path('end-save-bundles/', EndUnitInputAPIView.as_view(), name='end-save-bundles'),
     path('get_input_scan_bundles/', GetUnitDataAPIView.as_view(), name='get_input_scan_bundles'),

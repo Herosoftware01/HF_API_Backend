@@ -8254,3 +8254,25 @@ def order_stock_compare(request):
         key=lambda u: str(u["unit_name"]),
     )
     return JsonResponse({"units": units, "rows": result})
+
+
+@api_view(["POST"])
+def verify_assembly_password(request):
+    """Check an Assembly scan password against AssemblyPassword for its type ('live' or 'manual')."""
+    from .models import AssemblyPassword
+
+    password_type = str(request.data.get("type", "")).strip().lower()
+    password = str(request.data.get("password", ""))
+    if password_type not in {"live", "manual"}:
+        return Response({"error": "type must be 'live' or 'manual'"}, status=status.HTTP_400_BAD_REQUEST)
+    if not AssemblyPassword.objects.filter(type__iexact=password_type).exists():
+        return Response(
+            {"valid": False, "error": f"No {password_type} password is set in AssemblyPassword."},
+            status=status.HTTP_200_OK,
+        )
+    # Compare in Python: SQL Server collation would ignore case
+    valid = any(
+        stored == password
+        for stored in AssemblyPassword.objects.filter(type__iexact=password_type).values_list("password", flat=True)
+    )
+    return Response({"valid": valid}, status=status.HTTP_200_OK)

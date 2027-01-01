@@ -42,7 +42,7 @@ from django.db.models import Max
 from django.contrib.auth import get_user_model
 User = get_user_model()
 from production_live_scan.models import Assembly_data, dependency,dependency_data, user_unit_permission
-from bundle_tracking.models import TrsMcutstickerprod
+from bundle_tracking.models import TrsMcutstickerprod, MasTopbottom, Msizes
 from advance.models import HrWrkdtlsnew
 
 
@@ -759,7 +759,7 @@ class EmployeeAPIView(APIView):
                 ).values_list("emp_code", flat=True)
             )
 
-        employees = Empwisesal.objects.using('main').filter(status='working')
+        employees = Empwisesal.objects.using('main').filter(status='working',shift_contract='S')
         contractors = Cont_employee.objects.using("default").all()
         
         if not include_online:
@@ -1844,6 +1844,161 @@ def get_existing_measurements(request):
     return Response({"data": result})
 
 ########## cutting measurement start ############
+
+
+@require_GET
+def unit_get_cutting_measurements(request):
+    """Measurement flow of a scanned bundle (read only).
+
+    Trs_MCutStickerProd (BundID) gives JobNo, TBID and MTYPE. Those pick the
+    MeasurementEntry rows, which decide what is measured and in which order.
+    Standard / tolerance come from mmst_assign for the bundle's size.
+    """
+    bundle_id = str(request.GET.get("sl") or "").strip()
+
+    def error(message, status_code):
+        return JsonResponse({
+            "status": "error",
+            "message": message,
+            "data": [],
+        }, status=status_code)
+
+    if not bundle_id:
+        return error("Bundle ID is required", 400)
+
+    bundle = TrsMcutstickerprod.objects.using("demo").filter(
+        bundid=bundle_id
+    ).first()
+    if not bundle:
+        return error(f"Bundle ID {bundle_id} not found", 404)
+    if str(bundle.scan or "").strip() != "1":
+        return error(f"Bundle ID {bundle_id} is not scanned yet", 400)
+
+    jobno = str(bundle.jobno or "").strip()
+    mtype = str(bundle.mtype or "").strip()
+    if not mtype:
+        return error(f"MTYPE is empty for this bundle (Job No: {jobno})", 400)
+
+    top_bottom = str(
+        MasTopbottom.objects.using("main")
+        .filter(topbottom_id=bundle.tbid)
+        .values_list("topbottom_des", flat=True)
+        .first() or ""
+    ).strip()
+    if not top_bottom:
+        return error(f"Top / Bottom not found for TBID {bundle.tbid}", 404)
+
+    size_name = str(
+        Msizes.objects.using("test")
+        .filter(id=bundle.sizid)
+        .values_list("name", flat=True)
+        .first() or ""
+    ).strip()
+
+    entries = list(MeasurementEntry.objects.filter(
+        order_no__iexact=jobno,
+        top_bottom__iexact=top_bottom,
+        type__iexact=mtype,
+    ).order_by("id"))
+    if not entries:
+        return error(
+            "Please create your Measurement Flow Assign "
+            f"(Job No: {jobno}, Top/Bottom: {top_bottom}, Type: {mtype})",
+            404,
+        )
+
+    def entry_number_key(entry_no):
+        try:
+            set_no, item_no = str(entry_no).split("-", 1)
+            return int(set_no), int(item_no)
+        except (TypeError, ValueError):
+            return float("inf"), float("inf")
+
+    standards = {}
+    for std in MmstAssign.objects.using("demo").filter(
+        ordno=jobno,
+        tbid=bundle.tbid,
+        ty=mtype,
+        name=size_name,
+    ).values("measurdtls", "meas", "tol"):
+        standards.setdefault(
+            str(std["measurdtls"] or "").strip().lower(), std
+        )
+
+    rows = {}
+    seen_fields = set()
+    for entry in entries:
+        measurement = str(entry.measurement or "").strip()
+        key = measurement.lower()
+        group = str(entry.group or "").strip().upper()
+        d_type = str(entry.d_type or "STD").strip().upper()
+
+        # The same flow can be saved more than once; keep the first copy.
+        if (key, group, d_type) in seen_fields:
+            continue
+        seen_fields.add((key, group, d_type))
+
+        if key not in rows:
+            std = standards.get(key, {})
+            rows[key] = {
+                "sl": bundle.bundid,
+                "jobno": jobno,
+                "planno": bundle.planno,
+                "TopBottom_id": bundle.tbid,
+                "TopBottom_des": top_bottom,
+                "mtype": mtype,
+                "Clrcombo": bundle.comboclr,
+                "LotNo": bundle.lotno,
+                "Name": size_name,
+                "Ratio": bundle.ratio,
+                "Pc": bundle.pc,
+                "bdl": bundle.bdl,
+                "measurdtls": measurement,
+                "meas": std.get("meas"),
+                "tol": std.get("tol"),
+                "mes_order": entry.mes_order,
+                "saved_entry_numbers": [],
+                "skip_fields": [],
+            }
+        row = rows[key]
+
+        if entry.skip_mes or str(entry.entry_no).strip() == "0":
+            row["skip_fields"].append(
+                group.lower() if d_type == "STD"
+                else f"{group}_{d_type}".lower()
+            )
+            continue
+
+        row["saved_entry_numbers"].append({
+            "entry_no": entry.entry_no,
+            "group": group,
+            "d_type": d_type,
+        })
+
+    # A measurement with every field skipped has nothing to enter.
+    data = [row for row in rows.values() if row["saved_entry_numbers"]]
+    for row in data:
+        row["saved_entry_numbers"].sort(
+            key=lambda item: entry_number_key(item["entry_no"])
+        )
+    data.sort(key=lambda row: (
+        row["mes_order"] or float("inf"),
+        entry_number_key(row["saved_entry_numbers"][0]["entry_no"]),
+    ))
+
+    if not data:
+        return error("All measurements are skipped for this flow", 404)
+
+    return JsonResponse({
+        "status": "success",
+        "plan_no": bundle.planno or "",
+        "data": data,
+    })
+
+
+
+############### unit cut mmst ###################
+
 
 def get_allocate_report(request):
 
