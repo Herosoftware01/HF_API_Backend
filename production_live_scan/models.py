@@ -59,6 +59,7 @@ class Assembly_data(models.Model):
     allocate_id = models.IntegerField()
     emp_type = models.CharField(max_length=10)
     inward_status = models.BooleanField(default=False)
+    contract_id = models.IntegerField(blank=True, null=True)
     
     # process_des = models.CharField(max_length=500)
 
@@ -673,4 +674,15 @@ class bundle_transfer_supplier(models.Model):
     lot = models.CharField(max_length=50)
     status = models.BooleanField(default=False)
     weight = models.DecimalField(max_digits=18, decimal_places=2, blank=True, null=True)
+
+
+class AssemblyPassword(models.Model):
+    CHOICES = (
+        ('manual', 'Manual'),
+        ('live', 'Live'),
+    )
+
+    id = models.AutoField(primary_key=True)
+    password = models.CharField(max_length=50)
+    type = models.CharField(max_length=10, choices=CHOICES)
     

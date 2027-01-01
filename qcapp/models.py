@@ -2,6 +2,8 @@ from django.db import models
 from django.core.exceptions import ValidationError
 import datetime
 from django.utils import timezone
+from django.db import models, transaction, IntegrityError
+from django.core.exceptions import ValidationError
 
 # class QcAdminMistake(models.Model):
 #     name = models.CharField(max_length=100)
@@ -451,34 +453,6 @@ class Mas_contractor(models.Model):
         super().save(*args, **kwargs)
 
 
-# class Cont_employee(models.Model):
-#     name = models.CharField(max_length=100)
-#     con_id = models.ForeignKey(Mas_contractor, on_delete=models.CASCADE)
-#     code = models.CharField(max_length=4, unique=True, blank=True)
-
-#     def __str__(self):
-#         return f"{self.name} ({self.code})"
-
-#     def save(self, *args, **kwargs):
-#         if not self.code:
-#             contractor_code = self.con_id.code  # e.g. 1234
-
-#             prefix = contractor_code[-2:]  # last 2 digits -> "34"
-
-#             last = Cont_employee.objects.filter(
-#                 con_id=self.con_id
-#             ).order_by('-id').first()
-
-#             if last and last.code:
-#                 last_seq = int(last.code[-2:])  # last 2 digits sequence
-#                 new_seq = last_seq + 1
-#             else:
-#                 new_seq = 1
-
-#             self.code = f"{prefix}{new_seq:02d}"  # 3401, 3402...
-
-#         super().save(*args, **kwargs)
-
 
 class MasContract(models.Model):
     contract_des = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
@@ -503,43 +477,80 @@ class MasContract(models.Model):
 
 class Cont_employee(models.Model):
     name = models.CharField(max_length=100)
-    # db_column='con_id' kudutha dhaan Django 'con_id_id' nu thedaathu
-    con_id = models.IntegerField(db_column='con_id') 
-    code = models.CharField(max_length=4, unique=True, blank=True)
 
+    con_id = models.IntegerField(db_column='con_id')
+
+    code = models.CharField(
+        max_length=10,
+        unique=True,
+        blank=True
+    )
     def __str__(self):
         return f"{self.name} ({self.code})"
-
     def save(self, *args, **kwargs):
-        if not self.code:
-            try:
-                contractor = MasContract.objects.using('main').get(contract_id=self.con_id)
-                contractor_code_str = str(contractor.contract_id)
-            except MasContract.DoesNotExist:
-                raise ValueError(f"Contract with ID {self.con_id} does not exist in the 'main' database.")
+        if self.code:
+            kwargs['using'] = 'default'
+            return super().save(*args, **kwargs)
+        try:
+            contractor = MasContract.objects.using('main').get(
+                contract_id=self.con_id
+            )
+        except MasContract.DoesNotExist:
+            raise ValueError(
+                f"Contract with ID {self.con_id} does not exist."
+            )
 
-            prefix = contractor_code_str[-2:] if len(contractor_code_str) >= 2 else contractor_code_str.zfill(2)
-            
-            last = Cont_employee.objects.filter(
-                con_id=self.con_id
-            ).order_by('-id').first()
+        prefix = str(contractor.contract_id)
 
-            if last and last.code:
-                try:
-                    last_seq = int(last.code[-2:])
-                    new_seq = last_seq + 1
-                except ValueError:
-                    new_seq = 1
-            else:
-                new_seq = 1
+        if len(prefix) + 2 > 10:
+            raise ValidationError("Generated code exceeds max_length.")
 
-            self.code = f"{prefix}{new_seq:02d}"
+        with transaction.atomic(using='default'):
 
-        kwargs['using'] = 'default'
-        super().save(*args, **kwargs)
+            # Lock existing employees of this contractor
+            codes = list(
+                Cont_employee.objects.using('default')
+                .select_for_update()
+                .filter(con_id=self.con_id)
+                .values_list('code', flat=True)
+            )
+
+            # Older codes used only the last 2 digits of the contract id
+            # (630 -> 3001); they do not count towards the new sequence.
+            sequences = [
+                int(code[len(prefix):])
+                for code in codes
+                if code.startswith(prefix)
+                and len(code) >= len(prefix) + 2
+                and code[len(prefix):].isdigit()
+            ]
+            start = max(sequences, default=0) + 1
+
+            # Staff codes share the same number range, and a staff record wins
+            # when a code is looked up, so skip codes already in use.
+            candidates = [f"{prefix}{seq:02d}" for seq in range(start, start + 200)]
+            taken = {
+                str(code).strip()
+                for code in Empwisesal.objects.using('main')
+                .filter(code__in=candidates)
+                .values_list('code', flat=True)
+            }
+            taken.update(
+                Cont_employee.objects.using('default')
+                .filter(code__in=candidates)
+                .values_list('code', flat=True)
+            )
+            new_code = next((c for c in candidates if c not in taken), None)
+            if new_code is None or len(new_code) > 10:
+                raise ValidationError("No free employee code for this contract.")
+
+            self.code = new_code
+
+            kwargs['using'] = 'default'
+
+            super().save(*args, **kwargs)
 
     class Meta:
-        managed = False
         db_table = 'qcapp_cont_employee'
 
 

@@ -142,6 +142,7 @@ class MachineAllocationSerializer(serializers.ModelSerializer):
                 "status": latest_emp.status,
                 "photo":photo_url,
                 "emp_type": emp_type,
+                "pcsrate": bool(emp_details) and (emp_details.pcsrate or '').strip().lower() == 'yes',
                 "allocated_at": latest_emp.date,
                 "status_history": status_history,
             }
@@ -319,31 +320,10 @@ class ContEmployeeSerializer(serializers.ModelSerializer):
     def create(self, validated_data):
         con_id = validated_data.get('con_id')
         
-        # 1. Fetch contractor from 'main' database
-        try:
-            contractor = MasContract.objects.using('main').get(contract_id=con_id)
-            contractor_code_str = str(contractor.contract_id)
-        except MasContract.DoesNotExist:
+        if not MasContract.objects.using('main').filter(contract_id=con_id).exists():
             raise serializers.ValidationError({"con_id": f"Contract with ID {con_id} does not exist."})
 
-        # 2. Generate prefix (Last 2 digits of contract_id)
-        prefix = contractor_code_str[-2:] if len(contractor_code_str) >= 2 else contractor_code_str.zfill(2)
-        
-        # 3. Find last employee sequence for this con_id in 'default' database
-        last = Cont_employee.objects.using('default').filter(con_id=con_id).order_by('-id').first()
-
-        if last and last.code:
-            try:
-                last_seq = int(last.code[-2:])
-                new_seq = last_seq + 1
-            except ValueError:
-                new_seq = 1
-        else:
-            new_seq = 1
-
-        # 4. Assign generated code
-        validated_data['code'] = f"{prefix}{new_seq:02d}"
-
-        # 5. Save using 'default' database
-        employee = Cont_employee.objects.using('default').create(**validated_data)
+        # Cont_employee.save() generates the code: full contract_id + sequence
+        employee = Cont_employee(**validated_data)
+        employee.save(using='default')
         return employee
