@@ -447,10 +447,6 @@ class VueFabricOutstanding(models.Model):
     balkg = models.DecimalField(db_column='BalKg', max_digits=38, decimal_places=4, blank=True, null=True)
     balroll = models.IntegerField(db_column='BalRoll', blank=True, null=True)
     balkg_per = models.DecimalField(db_column='BalKg_Per', max_digits=10, decimal_places=2, blank=True, null=True)
-    path = models.CharField(db_column='Path', max_length=1550, blank=True, null=True)
-    red = models.IntegerField(db_column='Red', blank=True, null=True)
-    green = models.IntegerField(db_column='Green', blank=True, null=True)
-    blue = models.IntegerField(db_column='Blue', blank=True, null=True)
 
     class Meta:
         managed = False
