@@ -87,30 +87,26 @@ roll_checking_image_storage = FileSystemStorage(
 def roll_checking_image_filename(instance, filename):
     ext = os.path.splitext(filename)[1].lower()
 
-    rlno = re.sub(r'[^a-zA-Z0-9_-]', '_', instance.rlno or '')
-    dcno = re.sub(r'[^a-zA-Z0-9_-]', '_', instance.dcno or '')
-    colour = re.sub(r'[^a-zA-Z0-9_-]', '_', instance.colour or '')
+    detail = instance.checking_detail
+
+    rlno = re.sub(r'[^a-zA-Z0-9_-]', '_', detail.rlno or '')
+    dcno = re.sub(r'[^a-zA-Z0-9_-]', '_', detail.dcno or '')
+    colour = re.sub(r'[^a-zA-Z0-9_-]', '_', detail.colour or '')
 
     count = RollCheckingImage.objects.filter(
-        rlno=instance.rlno,
-        dcno=instance.dcno,
-        colour=instance.colour
+        checking_detail=detail
     ).count() + 1
 
     return f"{rlno}_{dcno}_{colour}_img{count}{ext}"
 
 class RollCheckingImage(models.Model):
     sl = models.AutoField(primary_key=True)
-    rlno = models.CharField(max_length=20)
-    colour = models.CharField(max_length=50, blank=True, null=True)
-    dcno = models.CharField(max_length=30, blank=True, null=True)
+    checking_detail = models.ForeignKey(RollCheckingDetails, on_delete=models.CASCADE, related_name="images", db_column='checking_detail_id', blank=True, null=True)
     image = models.ImageField(upload_to=roll_checking_image_filename, storage=roll_checking_image_storage, blank=True, null=True)
 
 class RollCheckingDefect(models.Model):
     sl = models.AutoField(primary_key=True)
-    rlno = models.CharField(max_length=20)
-    colour = models.CharField(max_length=50, blank=True, null=True)
-    dcno = models.CharField(max_length=30, blank=True, null=True)
+    checking_detail = models.ForeignKey(RollCheckingDetails, on_delete=models.CASCADE, related_name="defects", db_column='checking_detail_id', blank=True, null=True)
     defectcode = models.CharField(max_length=30)
     defectname = models.CharField(max_length=100)
     points = models.IntegerField(blank=True, null=True)
