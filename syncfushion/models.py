@@ -451,3 +451,33 @@ class VueFabricOutstanding(models.Model):
     class Meta:
         managed = False
         db_table = 'vue_Fabric_Outstanding'
+
+class YarnStockSummary(models.Model):
+    orderno = models.CharField(db_column='OrderNo', max_length=50, primary_key=True)
+    yarnname = models.CharField(db_column='YarnName', max_length=35, blank=True, null=True)
+    colourname = models.CharField(db_column='ColourName', max_length=50, blank=True, null=True)
+    millname = models.CharField(db_column='MillName', max_length=35, blank=True, null=True)
+    kg = models.DecimalField(db_column='KG', max_digits=38, decimal_places=4, blank=True, null=True)
+    dt = models.DateTimeField(db_column='DT', blank=True, null=True)
+    stockdays = models.IntegerField(db_column='StockDays', blank=True, null=True)
+    rate = models.DecimalField(db_column='Rate', max_digits=18, decimal_places=2, blank=True, null=True)
+    amount = models.DecimalField(db_column='Amount', max_digits=18, decimal_places=2, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'vue_Orderwise_Yarn_Stock_Summary'
+
+class CoraStockRunning(models.Model):
+    orderno = models.CharField(db_column='OrderNo', max_length=50, primary_key=True)
+    fabric = models.CharField(db_column='Fabric', max_length=35)
+    colour = models.CharField(db_column='Colour', max_length=50)
+    dia = models.CharField(db_column='Dia', max_length=35)
+    gsm = models.SmallIntegerField(db_column='GSM', blank=True, null=True)
+    rolls = models.IntegerField(db_column='Rolls', blank=True, null=True)
+    kgs = models.DecimalField(db_column='Kgs', max_digits=38, decimal_places=4, blank=True, null=True)
+    dt = models.DateTimeField(db_column='Dt', blank=True, null=True)
+    stockdays = models.IntegerField(db_column='StockDays', blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'vue_Cora_Stock_Running'
