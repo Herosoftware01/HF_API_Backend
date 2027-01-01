@@ -443,29 +443,30 @@ def RollChecking_ImageUpload(request):
 
     if request.method == 'GET':
 
-        queryset = RollCheckingImage.objects.using('default').all().order_by('-sl')
+        queryset = RollCheckingImage.objects.select_related('checking_detail').all().order_by('-sl')
 
         rlno = request.GET.get('rlno')
         dcno = request.GET.get('dcno')
         colour = request.GET.get('colour')
 
         if rlno:
-            queryset = queryset.filter(rlno=rlno)
+            queryset = queryset.filter(checking_detail__rlno=rlno)
 
         if dcno:
-            queryset = queryset.filter(dcno=dcno)
+            queryset = queryset.filter(checking_detail__colour=dcno)
 
         if colour:
-            queryset = queryset.filter(colour=colour)
+            queryset = queryset.filter(checking_detail__dcno=colour)
 
         data = []
 
         for obj in queryset:
             data.append({
                 'sl': obj.sl,
-                'rlno': obj.rlno,
-                'colour': obj.colour,
-                'dcno': obj.dcno,
+                'checking_detail_id': obj.checking_detail_id,
+                'rlno': obj.checking_detail.rlno,
+                'colour': obj.checking_detail.colour,
+                'dcno': obj.checking_detail.dcno,
                 'image': request.build_absolute_uri(obj.image.url)
                 if obj.image else None,
             })
@@ -486,19 +487,24 @@ def RollChecking_ImageUpload(request):
             )
 
         try:
-            obj = RollCheckingImage.objects.using('default').create(
+            detail = RollCheckingDetails.objects.get(
                 rlno=rlno,
                 colour=colour,
-                dcno=dcno,
+                dcno=dcno
+            )
+
+            obj = RollCheckingImage.objects.create(
+                checking_detail=detail,
                 image=image
             )
 
             return JsonResponse({
                 'message': 'Image uploaded successfully',
                 'sl': obj.sl,
-                'rlno': obj.rlno,
-                'colour': obj.colour,
-                'dcno': obj.dcno,
+                'checking_detail_id': obj.checking_detail_id,
+                'rlno': detail.rlno,
+                'colour': detail.colour,
+                'dcno': detail.dcno,
                 'image': request.build_absolute_uri(obj.image.url)
             }, status=201)
 
@@ -516,16 +522,36 @@ def RollChecking_Defect(request):
         colour = request.GET.get('colour')
         dcno = request.GET.get('dcno')
 
-        qs = RollCheckingDefect.objects.all()
+        qs = RollCheckingDefect.objects.select_related('checking_detail').all()
 
         if rlno:
-            qs = qs.filter(rlno=rlno)
+            qs = qs.filter(checking_detail__rlno=rlno)
         if colour:
-            qs = qs.filter(colour=colour)
+            qs = qs.filter(checking_detail__colour=colour)
         if dcno:
-            qs = qs.filter(dcno=dcno)
+            qs = qs.filter(checking_detail__dcno=dcno)
 
-        return JsonResponse(list(qs.values()), safe=False)
+        return JsonResponse(
+            list(qs.values(
+                'sl',
+                'checking_detail_id',
+                'checking_detail__rlno',
+                'checking_detail__colour',
+                'checking_detail__dcno',
+                'defectcode',
+                'defectname',
+                'points',
+                'holes',
+                'inches',
+                'counts',
+                'tcounts',
+                'meter',
+                'tpoints',
+                'entrytype',
+                'date'
+            )),
+            safe=False
+        )
 
     try:
         data = json.loads(request.body or '{}')
@@ -533,11 +559,16 @@ def RollChecking_Defect(request):
         return JsonResponse({'error': 'Invalid JSON'}, status=400)
 
     if request.method == 'POST':
+        
         try:
-            obj = RollCheckingDefect.objects.create(
+            detail = RollCheckingDetails.objects.get(
                 rlno=data['rlno'],
                 colour=data.get('colour'),
-                dcno=data.get('dcno'),
+                dcno=data.get('dcno')
+            )
+
+            obj = RollCheckingDefect.objects.create(
+                checking_detail=detail,
                 defectcode=data['defectcode'],
                 defectname=data['defectname'],
                 points=data.get('points'),
@@ -566,7 +597,7 @@ def RollChecking_Defect(request):
             return JsonResponse({'error': 'Record not found'}, status=404)
 
         for field in [
-            'rlno', 'colour', 'dcno', 'defectcode', 'inches', 'counts', 'entrytype',
+            'defectcode', 'inches', 'counts', 'entrytype',
             'defectname', 'points', 'tpoints', 'tcounts', 'holes', 'meter'
         ]:
             if field in data:
@@ -949,6 +980,7 @@ def save_mistake(data, files, obj=None):
 
     mist_code = data.get("mist_code", "").strip()
     mist_eng = data.get("mist_eng", "").strip()
+    serial = data.get("serial", "").strip()
 
     # Duplicate checking
     duplicate = MistakeMaster.objects.using("default").filter(
@@ -972,6 +1004,7 @@ def save_mistake(data, files, obj=None):
         obj = MistakeMaster()
 
     obj.mist_code = mist_code
+    obj.serial = serial
     obj.mist_type = data.get("mist_type")
     obj.mist_eng = mist_eng
     obj.mist_ta = data.get("mist_ta")
@@ -1010,6 +1043,7 @@ def Mistake_Master(request):
             queryset.values(
                 "id",
                 "mist_code",
+                "serial",
                 "mist_type",
                 "mist_eng",
                 "mist_ta",

@@ -513,14 +513,18 @@ class TrsGatemodule(models.Model):
     inch_reject_remakrs = models.TextField(db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
     inch_remakrs_date = models.DateTimeField(blank=True, null=True)
     verify = models.CharField(db_column='Verify', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    vehicle = models.CharField(db_column='Vehicle', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    driver = models.CharField(db_column='Driver', max_length=150, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
     gate_delivery_date = models.DateTimeField(db_column='Gate_Delivery_date', blank=True, null=True)  # Field name made lowercase.
     sl = models.IntegerField(blank=True, null=True)
     without_inch_verify = models.BooleanField()
     without_iv_date = models.DateTimeField(blank=True, null=True)
+   
 
     class Meta:
         managed = False
         db_table = 'Trs_Gatemodule'
+
 
 class ViewAccinwardVerification(models.Model):
     slno = models.BigIntegerField(db_column='SNo', primary_key=True)  # Field name made lowercase.
@@ -781,3 +785,74 @@ class MasUnit(models.Model):
     class Meta:
         managed = False
         db_table = 'Mas_Unit'
+
+class VueVech(models.Model):
+    type = models.IntegerField(db_column='Type')  # Field name made lowercase.
+    billno = models.CharField(max_length=50)
+    pono = models.IntegerField(db_column='PONo')  # Field name made lowercase.
+    monthname = models.CharField(db_column='MonthName', max_length=6, blank=True, null=True)  # Field name made lowercase.
+    vouchertype = models.CharField(db_column='VoucherType', max_length=15)  # Field name made lowercase.
+    date = models.DateTimeField(blank=True, null=True)
+    party = models.CharField(max_length=35, blank=True, null=True)
+    purchaseditemsid = models.IntegerField(db_column='PurchasedItemsID', blank=True, null=True)  # Field name made lowercase.
+    purchaseditems = models.CharField(db_column='PurchasedItems', max_length=50, blank=True, null=True)  # Field name made lowercase.
+    qty = models.DecimalField(db_column='Qty', max_digits=38, decimal_places=4, blank=True, null=True)  # Field name made lowercase.
+    rate = models.DecimalField(db_column='Rate', max_digits=19, decimal_places=4, blank=True, null=True)  # Field name made lowercase.
+    amount = models.DecimalField(max_digits=38, decimal_places=8, blank=True, null=True)
+    companyid = models.SmallIntegerField(db_column='CompanyID')  # Field name made lowercase.
+    year = models.SmallIntegerField(db_column='Year')  # Field name made lowercase.
+    identityid = models.IntegerField(db_column='IdentityID', blank=True, null=True)  # Field name made lowercase.
+    mcno = models.CharField(max_length=70, blank=True, null=True)
+    exp = models.CharField(max_length=50, blank=True, null=True)
+    des1 = models.CharField(max_length=500, blank=True, null=True)
+    itemname = models.CharField(max_length=35)
+    grp = models.CharField(max_length=35)
+    slno = models.BigIntegerField(blank=True, null=True)
+    des = models.CharField(max_length=500, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'vue_vech'
+
+class Msuppliers(models.Model):
+    id = models.AutoField(db_column='ID', primary_key=True)  # Field name made lowercase.
+    name = models.CharField(db_column='Name', unique=True, max_length=35, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    alias = models.CharField(db_column='Alias', unique=True, max_length=15, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    code = models.CharField(db_column='Code', max_length=10, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+
+    class Meta:
+        managed = False
+        db_table = 'mSuppliers'
+
+
+class Mstaffdtls(models.Model):
+    code = models.IntegerField(primary_key=True)
+    name = models.CharField(max_length=150, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    dept = models.CharField(max_length=150, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    designation = models.CharField(max_length=150, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    joindt = models.DateTimeField(blank=True, null=True)
+    resigndt = models.DateTimeField(blank=True, null=True)
+    status = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    mail = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    address = models.CharField(max_length=250, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    dob = models.DateTimeField(blank=True, null=True)
+    mobile = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    emccontact = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    gender = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    actdept = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    actcat = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    hod = models.IntegerField(blank=True, null=True)
+    contactupdate = models.CharField(max_length=1, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    contactid = models.CharField(max_length=20, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    padd1 = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    padd2 = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    pcity = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    pstate = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    ppincode = models.CharField(max_length=50, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    adob = models.DateTimeField(blank=True, null=True)
+    photo_url = models.CharField(max_length=500, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+    urlverify = models.CharField(max_length=1, db_collation='Latin1_General_CI_AI', blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'mStaffdtls'

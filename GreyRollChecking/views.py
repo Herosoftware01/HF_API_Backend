@@ -416,24 +416,25 @@ def GreyRollChecking_ImageUpload(request):
 
     if request.method == 'GET':
 
-        queryset = Image.objects.using('default').all().order_by('-sl')
+        queryset = Image.objects.select_related('checking_detail').all().order_by('-sl')
 
         rlno = request.GET.get('rlno')
         jobno = request.GET.get('jobno')
 
         if rlno:
-            queryset = queryset.filter(rlno=rlno)
+            queryset = queryset.filter(checking_detail__rlno=rlno)
 
         if jobno:
-            queryset = queryset.filter(jobno=jobno)
+            queryset = queryset.filter(checking_detail__jobno=jobno)
 
         data = []
 
         for obj in queryset:
             data.append({
                 'sl': obj.sl,
-                'rlno': obj.rlno,
-                'jobno': obj.jobno,
+                'checking_detail_id': obj.checking_detail_id,
+                'rlno': obj.checking_detail.rlno,
+                'jobno': obj.checking_detail.jobno,
                 'image': request.build_absolute_uri(obj.image.url)
                 if obj.image else None,
             })
@@ -453,17 +454,23 @@ def GreyRollChecking_ImageUpload(request):
             )
 
         try:
-            obj = Image.objects.using('default').create(
+
+            detail = Details.objects.get(
                 rlno=rlno,
-                jobno=jobno,
+                jobno=jobno
+            )
+
+            obj = Image.objects.using('default').create(
+                checking_detail=detail,
                 image=image
             )
 
             return JsonResponse({
                 'message': 'Image uploaded successfully',
                 'sl': obj.sl,
-                'rlno': obj.rlno,
-                'jobno': obj.jobno,
+                'checking_detail_id': obj.checking_detail_id,
+                'rlno': detail.rlno,
+                'jobno': detail.jobno,
                 'image': request.build_absolute_uri(obj.image.url)
             }, status=201)
 
@@ -480,15 +487,34 @@ def GreyRollChecking_Defect(request):
         rlno = request.GET.get('rlno')
         jobno = request.GET.get('jobno')
 
-        qs = Defect.objects.all()
+        qs = Defect.objects.select_related('checking_detail').all()
 
         if rlno:
-            qs = qs.filter(rlno=rlno)
+            qs = qs.filter(checking_detail__rlno=rlno)
 
         if jobno:
-            qs = qs.filter(jobno=jobno)
+            qs = qs.filter(checking_detail__jobno=jobno)
 
-        return JsonResponse(list(qs.values()), safe=False)
+        return JsonResponse(
+            list(qs.values(
+                'sl',
+                'checking_detail_id',
+                'checking_detail__rlno',
+                'checking_detail__jobno',
+                'defectcode',
+                'defectname',
+                'points',
+                'holes',
+                'inches',
+                'counts',
+                'tcounts',
+                'meter',
+                'tpoints',
+                'entrytype',
+                'date'
+            )),
+            safe=False
+        )
 
     try:
         data = json.loads(request.body or '{}')
@@ -496,10 +522,15 @@ def GreyRollChecking_Defect(request):
         return JsonResponse({'error': 'Invalid JSON'}, status=400)
 
     if request.method == 'POST':
+
         try:
-            obj = Defect.objects.create(
+            detail = Details.objects.get(
                 rlno=data['rlno'],
                 jobno=data.get('jobno'),
+            )
+
+            obj = Defect.objects.create(
+                checking_detail=detail,
                 defectcode=data['defectcode'],
                 defectname=data['defectname'],
                 points=data.get('points'),
@@ -528,7 +559,7 @@ def GreyRollChecking_Defect(request):
             return JsonResponse({'error': 'Record not found'}, status=404)
 
         for field in [
-            'rlno', 'jobno', 'defectcode', 'inches', 'counts', 'entrytype',
+            'defectcode', 'inches', 'counts', 'entrytype',
             'defectname', 'points', 'tpoints', 'tcounts', 'holes', 'meter'
         ]:
             if field in data:

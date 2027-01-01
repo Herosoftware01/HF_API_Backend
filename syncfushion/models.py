@@ -89,10 +89,10 @@ class DiWasg_img(models.Model):
 
     
 class TrsMaildtls(models.Model):
-    sl = models.AutoField(db_column='Sl', primary_key=True)  # Field name made lowercase.
-    dt = models.DateTimeField(db_column='Dt')  # Field name made lowercase.
-    ordid = models.CharField(db_column='OrdID', max_length=50, db_collation='Latin1_General_CI_AI')  # Field name made lowercase.
-    mail_content = models.CharField(db_column='Mail_Content', max_length=750, db_collation='Latin1_General_CI_AI')  # Field name made lowercase.
+    sl = models.AutoField(db_column='Sl', primary_key=True)
+    dt = models.DateTimeField(db_column='Dt')
+    ordid = models.CharField(db_column='OrdID', max_length=50, db_collation='Latin1_General_CI_AI')
+    mail_content = models.CharField(db_column='Mail_Content', max_length=750, db_collation='Latin1_General_CI_AI')
 
     class Meta:
         managed = False
@@ -325,3 +325,129 @@ class OrderImages(models.Model):
     class Meta:
         managed = False
         db_table = 'Order_Images'
+
+class VueYarnPurchaseBalance(models.Model):
+    orderno = models.CharField(db_column='OrderNo', max_length=50)
+    yarnid = models.IntegerField(db_column='YarnID', primary_key=True)
+    yarn_name = models.CharField(db_column='Yarn Name', max_length=35)
+    colourid = models.IntegerField(db_column='ColourID')
+    colourname = models.CharField(db_column='ColourName', max_length=50)
+    reqd = models.DecimalField(db_column='Reqd', max_digits=38, decimal_places=4, blank=True, null=True)
+    pokgs = models.DecimalField(max_digits=38, decimal_places=4)
+    reckgs = models.DecimalField(max_digits=38, decimal_places=4)
+    trs = models.DecimalField(max_digits=38, decimal_places=4)
+    pobalance = models.DecimalField(db_column='POBalance', max_digits=38, decimal_places=4, blank=True, null=True)
+    pobalance_per = models.DecimalField(db_column='POBalance_Per', max_digits=18, decimal_places=2, blank=True, null=True)
+    recdbalance = models.DecimalField(db_column='RecDBalance', max_digits=38, decimal_places=4, blank=True, null=True)
+    recdbalance_per = models.DecimalField(db_column='RecDBalance_Per', max_digits=18, decimal_places=2, blank=True, null=True)
+    millname = models.CharField(db_column='MillName', max_length=35)
+    suppliername = models.CharField(db_column='SupplierName', max_length=35)
+    pono = models.IntegerField(db_column='PONO')
+
+    class Meta:
+        managed = False
+        db_table = 'vue_yarn_purchase_balance'
+
+class VueFabricprsPending(models.Model):
+    orderno = models.CharField(db_column='OrderNo', max_length=50, primary_key=True)
+    process = models.CharField(db_column='Process', max_length=35, blank=True, null=True)
+    fabric = models.CharField(db_column='Fabric', max_length=35, blank=True, null=True)
+    colour = models.CharField(db_column='Colour', max_length=50, blank=True, null=True)
+    progwgt = models.DecimalField(db_column='ProgWgt', max_digits=38, decimal_places=4)
+    delwgt = models.DecimalField(db_column='DelWgt', max_digits=38, decimal_places=4)
+    recwgt = models.DecimalField(db_column='RecWgt', max_digits=38, decimal_places=4)
+    rtwgt = models.DecimalField(db_column='RtWgt', max_digits=38, decimal_places=4)
+    delbal = models.DecimalField(db_column='DelBal', max_digits=38, decimal_places=4, blank=True, null=True)
+    delbalper = models.DecimalField(db_column='DelBalPer', max_digits=18, decimal_places=2, blank=True, null=True)
+    recbal = models.DecimalField(db_column='RecBal', max_digits=38, decimal_places=4, blank=True, null=True)
+    recbalper = models.DecimalField(db_column='RecBalPer', max_digits=18, decimal_places=2, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'vue_fabricprs_pending'
+
+class VueKnittingPendingSummary(models.Model):
+    orderno = models.CharField(db_column='OrderNo', max_length=50, primary_key=True)
+    fabname = models.CharField(db_column='FabName', max_length=35)
+    colours = models.CharField(db_column='Colours', max_length=50)
+    dia = models.CharField(max_length=35)
+    wgt = models.DecimalField(db_column='Wgt', max_digits=38, decimal_places=4, blank=True, null=True)
+    prgwgt = models.DecimalField(db_column='PrgWgt', max_digits=38, decimal_places=4, blank=True, null=True)
+    recwgt = models.DecimalField(db_column='RecWgt', max_digits=38, decimal_places=4, blank=True, null=True)
+    trswgt = models.IntegerField(db_column='TrsWgt', blank=True, null=True)
+    prgpend = models.DecimalField(db_column='PrgPend', max_digits=38, decimal_places=4, blank=True, null=True)
+    prgpendper = models.DecimalField(db_column='PrgPendPer', max_digits=18, decimal_places=2, blank=True, null=True)
+    recpend = models.DecimalField(db_column='RecPend', max_digits=38, decimal_places=4, blank=True, null=True)
+    recpendper = models.DecimalField(db_column='RecPendPer', max_digits=18, decimal_places=2, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'vue_knitting_pending_summary'
+
+class VueFabricpodSummary(models.Model):
+    orderno = models.CharField(db_column='OrderNo', max_length=50, primary_key=True)
+    fabric = models.CharField(db_column='Fabric', max_length=35, blank=True, null=True)
+    colour = models.CharField(db_column='Colour', max_length=50, blank=True, null=True)
+    dia = models.CharField(db_column='Dia', max_length=35, blank=True, null=True)
+    reqdkg = models.DecimalField(db_column='ReqDKg', max_digits=38, decimal_places=4, blank=True, null=True)
+    powgt = models.DecimalField(db_column='POWgt', max_digits=38, decimal_places=4, blank=True, null=True)
+    recdwgt = models.DecimalField(db_column='RecdWgt', max_digits=38, decimal_places=4, blank=True, null=True)
+    trswgt = models.DecimalField(db_column='TrsWgt', max_digits=38, decimal_places=4, blank=True, null=True)
+    balpowgt = models.DecimalField(db_column='BalPOWgt', max_digits=38, decimal_places=4, blank=True, null=True)
+    balrecdwgt = models.DecimalField(db_column='BalRecdWgt', max_digits=38, decimal_places=4, blank=True, null=True)
+    balpowgtper = models.DecimalField(db_column='BalPOWgtPer', max_digits=18, decimal_places=2, blank=True, null=True)
+    balrecdwgtper = models.DecimalField(db_column='BalRecdWgtPer', max_digits=18, decimal_places=2, blank=True, null=True)
+    reqdqty = models.DecimalField(db_column='ReqDQty', max_digits=38, decimal_places=4, blank=True, null=True)
+    poqty = models.DecimalField(db_column='POQty', max_digits=38, decimal_places=4, blank=True, null=True)
+    recdqty = models.DecimalField(db_column='RecdQty', max_digits=38, decimal_places=4, blank=True, null=True)
+    trsqty = models.DecimalField(db_column='TrsQty', max_digits=38, decimal_places=4, blank=True, null=True)
+    balpoqty = models.DecimalField(db_column='BalPOQty', max_digits=38, decimal_places=4, blank=True, null=True)
+    balrecdqty = models.DecimalField(db_column='BalRecdQty', max_digits=38, decimal_places=4, blank=True, null=True)
+    balpoqtyper = models.DecimalField(db_column='BalPOQtyPer', max_digits=18, decimal_places=2, blank=True, null=True)
+    balrecdqtyper = models.DecimalField(db_column='BalRecdQtyPer', max_digits=18, decimal_places=2, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'vue_fabricpod_summary'
+
+class VueKnittingOutstanding(models.Model):
+    supplierid = models.IntegerField(db_column='SupplierID')
+    orderno = models.CharField(db_column='OrderNo', max_length=50, primary_key=True)
+    suppliername = models.CharField(db_column='SupplierName', max_length=35, blank=True, null=True)
+    yarnname = models.CharField(db_column='YarnName', max_length=35)
+    clrname = models.CharField(db_column='ClrName', max_length=50)
+    kg = models.DecimalField(db_column='KG', max_digits=18, decimal_places=2, blank=True, null=True)
+    totalkg = models.DecimalField(db_column='TotalKG', max_digits=18, decimal_places=2, blank=True, null=True)
+    rate = models.DecimalField(db_column='Rate', max_digits=18, decimal_places=2, blank=True, null=True)
+    amount = models.DecimalField(db_column='Amount', max_digits=18, decimal_places=2, blank=True, null=True)
+    lastdeliverydate = models.DateTimeField(db_column='LastDeliveryDate', blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'vue_knitting_outstanding'   
+
+class VueFabricOutstanding(models.Model):
+    year = models.SmallIntegerField(db_column='Year')
+    no = models.IntegerField(db_column='No')
+    date = models.DateTimeField(db_column='Date')
+    noofdays = models.IntegerField(db_column='NoOfDays', blank=True, null=True)
+    partyname = models.CharField(db_column='PartyName', max_length=35, blank=True, null=True)
+    orderno = models.CharField(db_column='OrderNo', max_length=50, primary_key=True)
+    process_description = models.CharField(db_column='Process_Description', max_length=35)
+    colour = models.CharField(db_column='Colour', max_length=50, blank=True, null=True)
+    lotno = models.SmallIntegerField(db_column='LotNo', blank=True, null=True)
+    rolls = models.IntegerField(db_column='Rolls', blank=True, null=True)
+    weight = models.DecimalField(db_column='Weight', max_digits=38, decimal_places=4, blank=True, null=True)
+    rrls = models.IntegerField(db_column='RRls')
+    rwgt = models.DecimalField(db_column='RWgt', max_digits=38, decimal_places=4)
+    rqty = models.DecimalField(db_column='RQty', max_digits=38, decimal_places=4)
+    rtrls = models.IntegerField(db_column='RTRls')
+    rtwgt = models.DecimalField(db_column='RTWgt', max_digits=38, decimal_places=4)
+    rtqty = models.DecimalField(db_column='RTQty', max_digits=38, decimal_places=4)
+    balkg = models.DecimalField(db_column='BalKg', max_digits=38, decimal_places=4, blank=True, null=True)
+    balroll = models.IntegerField(db_column='BalRoll', blank=True, null=True)
+    balkg_per = models.DecimalField(db_column='BalKg_Per', max_digits=10, decimal_places=2, blank=True, null=True)
+
+    class Meta:
+        managed = False
+        db_table = 'vue_Fabric_Outstanding'

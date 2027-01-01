@@ -8,47 +8,34 @@
 from django.db import models
 
 
-class VueAccPodetails(models.Model):
-    rowno = models.BigIntegerField(db_column='RowNo', blank=True, null=True)  # Field name made lowercase.
-    companyid = models.SmallIntegerField(db_column='CompanyID')  # Field name made lowercase.
-    year = models.SmallIntegerField(db_column='Year')  # Field name made lowercase.
+class TrsGatemodule(models.Model):
+    module = models.CharField(db_column='Module', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS')  # Field name made lowercase.
+    qr_code_dtls = models.CharField(db_column='Qr_Code_Dtls', max_length=500, db_collation='SQL_Latin1_General_CP1_CI_AS')  # Field name made lowercase.
+    companyid = models.IntegerField(db_column='CompanyID')  # Field name made lowercase.
+    year = models.IntegerField(db_column='Year')  # Field name made lowercase.
     no = models.IntegerField(db_column='No')  # Field name made lowercase.
-    companyname = models.CharField(max_length=12, blank=True, null=True)
-    address1 = models.CharField(db_column='Address1', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    address2 = models.CharField(db_column='Address2', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    address3 = models.CharField(db_column='Address3', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    gst = models.CharField(max_length=36, blank=True, null=True)
-    phone1 = models.CharField(db_column='Phone1', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    hed = models.CharField(max_length=24)
-    pono = models.IntegerField()
     date = models.DateTimeField(db_column='Date')  # Field name made lowercase.
-    ag = models.CharField(db_column='Ag', max_length=21)  # Field name made lowercase.
-    orderno = models.CharField(db_column='OrderNo', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    styleno = models.CharField(db_column='StyleNo', max_length=35, blank=True, null=True)  # Field name made lowercase.
-    duedate = models.DateTimeField(db_column='DueDate', blank=True, null=True)  # Field name made lowercase.
-    name = models.CharField(db_column='Name', max_length=35, blank=True, null=True)  # Field name made lowercase.
-    deliveryothers = models.CharField(db_column='DeliveryOthers', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    accname = models.CharField(max_length=35, blank=True, null=True)
-    itemspec = models.CharField(db_column='Itemspec', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    szname = models.CharField(max_length=50, blank=True, null=True)
-    sizespec = models.CharField(db_column='SizeSpec', max_length=255, blank=True, null=True)  # Field name made lowercase.
-    clrname = models.CharField(max_length=50, blank=True, null=True)
-    quantity = models.DecimalField(db_column='Quantity', max_digits=18, decimal_places=4, blank=True, null=True)  # Field name made lowercase.
-    altquantity = models.DecimalField(db_column='AltQuantity', max_digits=18, decimal_places=4, blank=True, null=True)  # Field name made lowercase.
-    rate = models.DecimalField(db_column='Rate', max_digits=19, decimal_places=4, blank=True, null=True)  # Field name made lowercase.
-    per = models.CharField(db_column='Per', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    hsncode = models.CharField(max_length=20, blank=True, null=True)
-    tax = models.CharField(max_length=50, blank=True, null=True)
-    amount = models.DecimalField(db_column='Amount', max_digits=19, decimal_places=4, blank=True, null=True)  # Field name made lowercase.
-    suuplierid = models.IntegerField(blank=True, null=True)
-    supplier = models.CharField(max_length=35, blank=True, null=True)
-    sadd1 = models.CharField(max_length=50, blank=True, null=True)
-    sadd2 = models.CharField(max_length=50, blank=True, null=True)
-    sadd3 = models.CharField(max_length=50, blank=True, null=True)
-    scity = models.CharField(max_length=51, blank=True, null=True)
-    gstno = models.CharField(db_column='GSTNo', max_length=50, blank=True, null=True)  # Field name made lowercase.
-    state = models.CharField(max_length=30, blank=True, null=True)
+    jobno = models.CharField(db_column='Jobno', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    suppliername = models.CharField(db_column='SupplierName', max_length=200, db_collation='SQL_Latin1_General_CP1_CI_AS')  # Field name made lowercase.
+    descr = models.CharField(db_column='Descr', max_length=500, db_collation='SQL_Latin1_General_CP1_CI_AS')  # Field name made lowercase.
+    rls_bdls = models.IntegerField()
+    kg = models.DecimalField(max_digits=18, decimal_places=3)
+    mtrs = models.DecimalField(max_digits=18, decimal_places=2)
+    print_delivery_date = models.DateTimeField(db_column='Print_Delivery_date', blank=True, null=True)  # Field name made lowercase.
+    prepered = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    fhero = models.CharField(max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    inch_verify_date = models.DateTimeField(blank=True, null=True)
+    inch_verify_status = models.BooleanField(blank=True, null=True)
+    inch_reject_remakrs = models.TextField(db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
+    inch_remakrs_date = models.DateTimeField(blank=True, null=True)
+    verify = models.CharField(db_column='Verify', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    vehicle = models.CharField(db_column='Vehicle', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    driver = models.CharField(db_column='Driver', max_length=150, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
+    gate_delivery_date = models.DateTimeField(db_column='Gate_Delivery_date', blank=True, null=True)  # Field name made lowercase.
+    sl = models.IntegerField(blank=True, null=True)
+    without_inch_verify = models.BooleanField()
+    without_iv_date = models.DateTimeField(blank=True, null=True)
 
     class Meta:
         managed = False
-        db_table = 'vue_acc_podetails'
+        db_table = 'Trs_Gatemodule'
