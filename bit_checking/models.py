@@ -188,3 +188,17 @@ class user_accessory_verification(models.Model):
 
 
 
+class Tmbp(models.Model):
+    pk = models.CompositePrimaryKey('CompanyID', 'Year', 'No')
+    companyid = models.SmallIntegerField(db_column='CompanyID')  # Field name made lowercase.
+    year = models.SmallIntegerField(db_column='Year')  # Field name made lowercase.
+    no = models.IntegerField(db_column='No')  # Field name made lowercase.
+    edate = models.DateTimeField(db_column='EDate')  # Field name made lowercase.
+    date = models.DateTimeField(db_column='Date')  # Field name made lowercase.
+    moduleid = models.IntegerField(db_column='ModuleID')  # Field name made lowercase.
+    supplierid = models.IntegerField(db_column='SupplierID')  # Field name made lowercase.
+    ismdapprovedpp = models.IntegerField(db_column='IsMDApprovedPP', blank=True, null=True)  # Field name made lowercase.
+
+    class Meta:
+        managed = False
+        db_table = 'tmBP'
