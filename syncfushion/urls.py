@@ -63,4 +63,6 @@ urlpatterns = [
     path('fabric-summary/', views.FabricSummary, name='Fabric Summary'),
     path('knit-outstanding/', views.KnittingOutstanding, name='Knitting Outstanding'),
     path('fabric-outstanding/', views.FabricOutstanding, name='Fabric Outstanding'),
+    path('yarn-summary/', views.Yarn_StockSummary, name='YarnStockSummary'),
+    path('cora-stockrunning/', views.Cora_StockRunning, name='CoraStockRunning'),
 ]
