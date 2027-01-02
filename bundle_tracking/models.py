@@ -190,6 +190,9 @@ class TrsMcutstickerprod(models.Model):
     assembly_complected = models.CharField(max_length=1, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)
     unit_id = models.IntegerField(blank=True, null=True)
     unit_trs = models.BooleanField()
+    planno = models.IntegerField(blank=True, null=True)
+    ratio = models.IntegerField(blank=True, null=True)
+    mtype = models.CharField(db_column='MTYPE', max_length=50, db_collation='SQL_Latin1_General_CP1_CI_AS', blank=True, null=True)  # Field name made lowercase.
 
     class Meta:
         managed = False
