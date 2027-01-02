@@ -19,7 +19,7 @@ from django.db import IntegrityError, transaction
 from django.db import transaction
 from django.http.multipartparser import MultiPartParser, MultiPartParserError
 from django.utils import timezone
-from datetime import date, datetime
+from datetime import date, datetime,date as date_type
 from django.views.decorators.http import require_http_methods
 import re
 from django.db.models import Max
@@ -2062,34 +2062,79 @@ def acc_inward_verification(request):
     jobno = (request.GET.get("jobno") or "").strip()
     supplier = (request.GET.get("supplierdcno") or "").strip()
     supplier_name = (request.GET.get("name") or "").strip()
+    date = (request.GET.get("date") or "").strip()
     pono = (request.GET.get("pono") or "").strip()
     billno = (request.GET.get("billno") or "").strip()
 
     queryset = ViewAccinwardVerification.objects.using("test").all()
 
-    # 1. DETAIL MODE: when any filter is passed, return full rows for that selection
-    if jobno or supplier or supplier_name or pono or billno:
+    # Common date formatter
+    def format_date(value):
+        if not value:
+            return "-"
+
+        if isinstance(value, (datetime, date_type)):
+            return value.strftime("%d-%m-%Y")
+
+        if isinstance(value, str):
+            try:
+                return datetime.fromisoformat(
+                    value.strip()
+                ).strftime("%d-%m-%Y")
+            except ValueError:
+                return value
+
+        return str(value)
+
+    # 1. DETAIL MODE
+    if jobno or supplier or supplier_name or pono or billno or date:
+
         if supplier_name:
             queryset = queryset.filter(name=supplier_name)
+
         if jobno:
             queryset = queryset.filter(jobno=jobno)
+
         if supplier:
             queryset = queryset.filter(supplierdcno=supplier)
+
         if pono:
             queryset = queryset.filter(pono=pono)
+
         if billno:
             queryset = queryset.filter(billno=billno)
 
+        if date:
+            try:
+                if "-" in date and len(date.split("-")[0]) == 2:
+                    date = datetime.strptime(
+                        date, "%d-%m-%Y"
+                    ).date()
+                else:
+                    date = datetime.strptime(
+                        date, "%Y-%m-%d"
+                    ).date()
+
+                date_field = queryset.model._meta.get_field("date")
+
+                if date_field.get_internal_type() == "DateTimeField":
+                    queryset = queryset.filter(date__date=date)
+                else:
+                    queryset = queryset.filter(date=date)
+
+            except ValueError:
+                return JsonResponse({
+                    "status": False,
+                    "message": "Invalid date format",
+                    "data": [],
+                }, status=400)
+
         data = list(queryset.values())
 
-        date_fields = ["date", "podate", "billdate"]
         for row in data:
-            for field in date_fields:
-                row[field] = (
-                    row[field].strftime("%d-%m-%Y")
-                    if row.get(field) and hasattr(row[field], "strftime")
-                    else row.get(field)
-                )
+            row["date"] = format_date(row.get("date"))
+            row["podate"] = format_date(row.get("podate"))
+            row["billdate"] = format_date(row.get("billdate"))
 
         return JsonResponse({
             "status": True,
@@ -2098,39 +2143,72 @@ def acc_inward_verification(request):
             "data": data,
         })
 
-    # 2. OPTIONS MODE (initial page load): return ONLY lightweight distinct PO options
-    model_fields = {f.name for f in ViewAccinwardVerification._meta.get_fields()}
+    # 2. OPTIONS MODE
+    model_fields = {
+        f.name for f in ViewAccinwardVerification._meta.get_fields()
+    }
+
     option_fields = [
-        f for f in ("name", "pono", "jobno", "podate", "date", "poyear", "POyear")
+        f for f in (
+            "name",
+            "pono",
+            "jobno",
+            "podate",
+            "date",
+            "poyear",
+            "POyear",
+            "POYear",
+        )
         if f in model_fields
     ]
 
-    po_options = queryset.values(*option_fields).distinct().order_by("-pono")
+    po_options = (
+        queryset
+        .values(*option_fields)
+        .distinct()
+        .order_by("-pono")
+    )
 
     data = []
     seen = set()
+
     for opt in po_options:
         name = str(opt.get("name") or "").strip()
         po_val = str(opt.get("pono") or "").strip()
         job_val = str(opt.get("jobno") or "").strip()
-        key = (name, po_val, job_val)
+
+        # Separate inward date and PO date
+        inward_date = format_date(opt.get("date"))
+        po_date = format_date(opt.get("podate"))
+
+        poyear_val = str(
+            opt.get("poyear")
+            or opt.get("POyear")
+            or opt.get("POYear")
+            or ""
+        ).strip()
+
+        # Include dates to prevent missing inward records
+        key = (
+            name,
+            po_val,
+            job_val,
+            inward_date,
+            po_date,
+            poyear_val,
+        )
+
         if key in seen:
             continue
-        seen.add(key)
 
-        raw_date = opt.get("podate") or opt.get("date")
-        date_str = (
-            raw_date.strftime("%d-%m-%Y")
-            if hasattr(raw_date, "strftime")
-            else (raw_date or "-")
-        )
-        poyear_val = str(opt.get("poyear") or opt.get("POyear") or "").strip()
+        seen.add(key)
 
         data.append({
             "name": name,
             "pono": po_val,
+            "date": inward_date,
             "jobno": job_val,
-            "podate": date_str,
+            "podate": po_date,
             "poyear": poyear_val,
         })
 

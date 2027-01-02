@@ -686,3 +686,35 @@ class AssemblyPassword(models.Model):
     password = models.CharField(max_length=50)
     type = models.CharField(max_length=10, choices=CHOICES)
     
+
+class LiveReportAuto(models.Model):
+    id = models.AutoField(primary_key=True)
+    CHOICES = (
+        ('live_report', 'Line report'),
+    )
+    report_name = models.CharField(max_length=50, choices=CHOICES)
+    group_id = models.CharField(max_length=50, blank=True, null=True)
+    time=models.TimeField()
+    active=models.BooleanField(default=False)
+
+class LiveReportAutoLog(models.Model):
+    """One row per unit per scheduled send, so a unit's image goes out only once."""
+    STATUS = (
+        ('sending', 'Sending'),
+        ('sent', 'Sent'),
+        ('failed', 'Failed'),
+        ('no_data', 'No data'),
+        ('unknown', 'No reply (may be sent)'),
+    )
+    id = models.AutoField(primary_key=True)
+    report = models.ForeignKey(LiveReportAuto, on_delete=models.CASCADE, related_name='logs')
+    unit_id = models.IntegerField()
+    unit_name = models.CharField(max_length=50)
+    scheduled_for = models.DateTimeField()
+    status = models.CharField(max_length=10, choices=STATUS, default='sending')
+    attempts = models.IntegerField(default=1)
+    detail = models.CharField(max_length=500, blank=True, default='')
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        unique_together = ['report', 'unit_id', 'scheduled_for']
