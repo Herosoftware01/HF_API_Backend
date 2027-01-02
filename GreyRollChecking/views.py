@@ -92,6 +92,27 @@ def GreyRoll_Employee_Details(request):
                 "error": "machine_id and checker_code are required"
             }, status=400)
 
+        if h_code and c_code == h_code:
+            return JsonResponse({
+                "error": "Checker and helper cannot be the same employee.",
+                "saved": False
+            }, status=400)
+
+        busy = EmpDetails.objects.using("default").filter(
+            date__date=date.today()
+        ).exclude(
+            machine_id=machine_id
+        ).filter(
+            Q(c_code__in=[c_code, h_code]) |
+            Q(h_code__in=[c_code, h_code])
+        ).exists()
+
+        if busy:
+            return JsonResponse({
+                "error": "Checker or Helper already allocated to another machine.",
+                "saved": False
+            }, status=400)        
+        
         checker_busy = Details.objects.using("default").filter(
             Q(empid_checker=c_code) | Q(empid_helper=c_code), submit=0
         ).exclude(
@@ -118,12 +139,6 @@ def GreyRoll_Employee_Details(request):
                     "saved": False
                 }, status=400)
 
-        if h_code and c_code == h_code:
-            return JsonResponse({
-                "error": "Checker and helper cannot be the same employee.",
-                "saved": False
-            }, status=400)
-
         today = date.today()
 
         obj = EmpDetails.objects.using("default").filter(
@@ -134,7 +149,6 @@ def GreyRoll_Employee_Details(request):
         if obj:
             obj.c_code = c_code
             obj.c_name = body.get("c_name")
-
             obj.h_code = h_code or None
             obj.h_name = body.get("h_name") or None
 
